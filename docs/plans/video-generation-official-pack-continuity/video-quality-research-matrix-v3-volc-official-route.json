@@ -1,0 +1,150 @@
+{
+  "schemaVersion": 1,
+  "phase": "volc-official-route",
+  "acceptanceTarget": "approved-nine-grid-storyboard-quality",
+  "productGate": {
+    "status": "closed",
+    "reason": "Research-only route probes. Product code remains unchanged until a real video artifact receives manual pass."
+  },
+  "documentSources": [
+    {
+      "title": "Doubao Seedance 2.0 SDK 示例官方教程",
+      "url": "https://www.volcengine.com/docs/82379/2291680?lang=zh"
+    },
+    {
+      "title": "视频生成教程",
+      "url": "https://www.volcengine.com/docs/82379/2298881?lang=zh"
+    }
+  ],
+  "notes": [
+    "Use only real video model routes.",
+    "Do not use deterministic 2D, canvas animation, or pixel reuse fallback.",
+    "Official Volcengine docs recommend first_frame/last_frame roles when strict first/last consistency is required.",
+    "This matrix probes the available AntSK gateway and must not be treated as the Seedance official task API route."
+  ],
+  "providerPolicy": {
+    "phase": "volc-official-route",
+    "apiBase": "https://api.antsk.cn",
+    "realProviderCallsAllowed": false
+  },
+  "layerVerdicts": {
+    "targetPackBaseline": "docs/plans/video-generation-official-pack-continuity/artifacts-keyframe-pivot/phase-alpha-prime/target-pack-baseline-verdict.json"
+  },
+  "defaults": {
+    "seconds": 5,
+    "size": "1280x720",
+    "mode": "volc-official-route-probe",
+    "providerPayload": "gateway_first_last_form",
+    "model": "doubao-seedance-2-0"
+  },
+  "assets": {
+    "targetPanel08": "docs/plans/video-generation-official-pack-continuity/artifacts-video-quality-research/target-pack-v1/target-panel-08.png",
+    "targetPanel09": "docs/plans/video-generation-official-pack-continuity/artifacts-video-quality-research/target-pack-v1/target-panel-09.png"
+  },
+  "promptVariants": {
+    "volcSameFrameIdentityLitmus": "This is a video-model identity preservation litmus test. Use first_frame and last_frame as the same exact Xiaoshou image. Hold the shot almost still. Preserve the exact approved Xiaoshou identity: mint-green round fluffy plush body, same face structure, large green eyes, cream face patch, pink cheeks and paws, green cheek marks, small ears, same body proportions, same soft plush material, mossy rock, forest bridge stream scene, and same camera composition. No pose change, no face change, no body proportion change, no beautification, no redesign, no new mascot, no rabbit, no cat, no dog, no deer, no goat, no human, no camera reframing. If motion would change identity, remove the motion.",
+    "volcPanel08To09TinyMotion": "Use first_frame as the exact starting frame and last_frame as the exact ending frame. Generate a near-static single shot where the same Xiaoshou gently settles from peeking on the mossy rock into resting on the same rock. Preserve the exact approved Xiaoshou identity across every frame: mint-green round fluffy body, same face structure, same large green eyes when visible, cream face patch, pink cheeks and paws, green cheek marks, small ears, soft plush material, same body proportions, same forest bridge stream scene, and same camera composition. Motion must be tiny, slow, and identity-preserving. Do not redesign Xiaoshou into a generic plush doll, rabbit, cat, dog, deer, goat, human, or different mascot."
+  },
+  "runs": [
+    {
+      "id": "volc-official-Y-panel08-same-frame-seedance20-v1",
+      "description": "Official-doc-inspired first/last role litmus on AntSK Seedance 2.0 model alias.",
+      "entry": "first_last_frame",
+      "requiresVerdict": "targetPackBaseline",
+      "model": "doubao-seedance-2-0",
+      "promptVariant": "volcSameFrameIdentityLitmus",
+      "imageInputs": [
+        {
+          "asset": "targetPanel08",
+          "role": "first_frame",
+          "priority": "primary"
+        },
+        {
+          "asset": "targetPanel08",
+          "role": "last_frame",
+          "priority": "primary"
+        }
+      ]
+    },
+    {
+      "id": "volc-official-Y-panel08-to09-seedance20-v1",
+      "description": "Official-doc-inspired first/last role probe from target panel 08 to panel 09.",
+      "entry": "first_last_frame",
+      "requiresVerdict": "targetPackBaseline",
+      "model": "doubao-seedance-2-0",
+      "promptVariant": "volcPanel08To09TinyMotion",
+      "imageInputs": [
+        {
+          "asset": "targetPanel08",
+          "role": "first_frame",
+          "priority": "primary"
+        },
+        {
+          "asset": "targetPanel09",
+          "role": "last_frame",
+          "priority": "primary"
+        }
+      ]
+    },
+    {
+      "id": "volc-official-Y-panel08-to09-seedance15-v1",
+      "description": "Same first/last probe on Seedance 1.5 Pro model alias exposed by AntSK.",
+      "entry": "first_last_frame",
+      "requiresVerdict": "targetPackBaseline",
+      "model": "doubao-seedance-1-5-pro",
+      "promptVariant": "volcPanel08To09TinyMotion",
+      "imageInputs": [
+        {
+          "asset": "targetPanel08",
+          "role": "first_frame",
+          "priority": "primary"
+        },
+        {
+          "asset": "targetPanel09",
+          "role": "last_frame",
+          "priority": "primary"
+        }
+      ]
+    },
+    {
+      "id": "volc-official-Y-panel08-to09-veo31-fast-v1",
+      "description": "Non-Volc model exposed by AntSK, included only to test whether current gateway has a stronger real video identity route.",
+      "entry": "first_last_frame",
+      "requiresVerdict": "targetPackBaseline",
+      "model": "veo_3_1-fast",
+      "promptVariant": "volcPanel08To09TinyMotion",
+      "imageInputs": [
+        {
+          "asset": "targetPanel08",
+          "role": "first_frame",
+          "priority": "primary"
+        },
+        {
+          "asset": "targetPanel09",
+          "role": "last_frame",
+          "priority": "primary"
+        }
+      ]
+    },
+    {
+      "id": "volc-official-Y-panel08-to09-viduq3-pro-v1",
+      "description": "Vidu Q3 Pro gateway probe for real video identity preservation.",
+      "entry": "first_last_frame",
+      "requiresVerdict": "targetPackBaseline",
+      "model": "viduq3-pro",
+      "promptVariant": "volcPanel08To09TinyMotion",
+      "imageInputs": [
+        {
+          "asset": "targetPanel08",
+          "role": "first_frame",
+          "priority": "primary"
+        },
+        {
+          "asset": "targetPanel09",
+          "role": "last_frame",
+          "priority": "primary"
+        }
+      ]
+    }
+  ]
+}

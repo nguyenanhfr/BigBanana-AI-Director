@@ -1,9 +1,14 @@
 import React from 'react';
-import { User, Check, Shirt, Trash2, Edit2, AlertCircle, FolderPlus, Grid3x3, Link2, Upload, X } from 'lucide-react';
+import { User, Check, Shirt, Trash2, Edit2, AlertCircle, FolderPlus, Grid3x3, Link2, Upload, X, ClipboardCheck } from 'lucide-react';
 import { Character } from '../../types';
 import PromptEditor from './PromptEditor';
 import ImageUploadButton from './ImageUploadButton';
 import InlineEditableText from './InlineEditableText';
+import { getCharacterReadinessLabel, getCharacterReadinessLevel } from '../../services/characterConsistencyService';
+import {
+  getCharacterCastingStatusLabel,
+  isCharacterCastingLocked,
+} from '../../services/characterCastingService';
 
 interface CharacterCardProps {
   character: Character;
@@ -16,6 +21,8 @@ interface CharacterCardProps {
   onPromptSave: (newPrompt: string) => void;
   onOpenWardrobe: () => void;
   onOpenTurnaround: () => void;
+  onOpenCastingFlow: () => void;
+  onOpenAudit?: () => void;
   onImageClick: (imageUrl: string) => void;
   onDelete: () => void;
   onUpdateInfo: (updates: { name?: string; gender?: string; age?: string; personality?: string }) => void;
@@ -34,6 +41,8 @@ const CharacterCard: React.FC<CharacterCardProps> = ({
   onPromptSave,
   onOpenWardrobe,
   onOpenTurnaround,
+  onOpenCastingFlow,
+  onOpenAudit,
   onImageClick,
   onDelete,
   onUpdateInfo,
@@ -41,6 +50,33 @@ const CharacterCard: React.FC<CharacterCardProps> = ({
   onReplaceFromLibrary,
 }) => {
   const isLinked = !!character.libraryId;
+  const readinessLevel = getCharacterReadinessLevel(character);
+  const readinessLabel = getCharacterReadinessLabel(readinessLevel);
+  const castingStatusLabel = getCharacterCastingStatusLabel(character);
+  const hasLockedCasting = isCharacterCastingLocked(character);
+  const shouldShowCastingStatusBadge = Boolean(castingStatusLabel && castingStatusLabel !== readinessLabel);
+  const identityShapeGuardVersions = [...(character.casting?.identityShapeGuardVersions || [])]
+    .filter((item) => item.status !== 'archived')
+    .sort((a, b) => a.version - b.version);
+  const activeIdentityShapeGuard =
+    identityShapeGuardVersions.find((item) => item.version === character.casting?.identityShapeGuardActiveVersion) ||
+    identityShapeGuardVersions[identityShapeGuardVersions.length - 1];
+  const identityShapeGuardStatusLabel =
+    activeIdentityShapeGuard?.status === 'confirmed' ? '已确认' : '待确认';
+  const identityShapeGuardBadgeLabel = activeIdentityShapeGuard
+    ? activeIdentityShapeGuard.status === 'confirmed' ? '形体守卫已确认' : '形体守卫待确认'
+    : (character.turnaround?.reviewStatus === 'approved' || hasLockedCasting) ? '形体守卫待确认' : null;
+  const shouldShowIdentityShapeGuardBlock = Boolean(
+    activeIdentityShapeGuard || character.turnaround?.reviewStatus === 'approved' || hasLockedCasting
+  );
+
+  const handleStandardImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    onUpload(file);
+    e.target.value = '';
+  };
+
   const handleShapeReferenceChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -82,7 +118,7 @@ const CharacterCard: React.FC<CharacterCardProps> = ({
                       onUpload={onUpload}
                       onGenerate={onGenerate}
                       isGenerating={isGenerating}
-                      uploadLabel="上传"
+                      uploadLabel="上传标准图"
                       generateLabel="重试"
                     />
                   </>
@@ -95,7 +131,7 @@ const CharacterCard: React.FC<CharacterCardProps> = ({
                       onUpload={onUpload}
                       onGenerate={onGenerate}
                       isGenerating={isGenerating}
-                      uploadLabel="上传"
+                      uploadLabel="上传标准图"
                       generateLabel="生成"
                     />
                   </>
@@ -157,6 +193,41 @@ const CharacterCard: React.FC<CharacterCardProps> = ({
                   <Shirt className="w-2.5 h-2.5" /> +{character.variations.length}
                 </span>
               )}
+              {readinessLabel && (
+                <span
+                  className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${
+                    readinessLevel === 'high_consistency' || readinessLevel === 'official_lock'
+                      ? 'bg-[var(--accent-bg)] text-[var(--accent-text)]'
+                      : readinessLevel === 'recommended'
+                        ? 'bg-[var(--bg-hover)] text-[var(--text-secondary)]'
+                        : 'bg-[var(--warning-bg)] text-[var(--warning-text)]'
+                  }`}
+                >
+                  {readinessLabel}
+                </span>
+              )}
+              {shouldShowCastingStatusBadge && castingStatusLabel && (
+                <span
+                  className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${
+                    hasLockedCasting
+                      ? 'bg-[var(--accent-bg)] text-[var(--accent-text)]'
+                      : 'bg-[var(--bg-hover)] text-[var(--text-secondary)]'
+                  }`}
+                >
+                  {castingStatusLabel}
+                </span>
+              )}
+              {identityShapeGuardBadgeLabel && (
+                <span
+                  className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${
+                    identityShapeGuardBadgeLabel === '形体守卫已确认'
+                      ? 'bg-[var(--accent-bg)] text-[var(--accent-text)]'
+                      : 'bg-[var(--warning-bg)] text-[var(--warning-text)]'
+                  }`}
+                >
+                  {identityShapeGuardBadgeLabel}
+                </span>
+              )}
             </div>
           </div>
 
@@ -171,6 +242,18 @@ const CharacterCard: React.FC<CharacterCardProps> = ({
               服装变体
             </button>
 
+            {onOpenAudit && (
+              <button
+                type="button"
+                onClick={onOpenAudit}
+                className="w-full py-1.5 bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-tertiary)] hover:text-[var(--text-primary)] rounded text-[10px] font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 border border-[var(--border-primary)] transition-colors"
+                title="查看角色资产来源"
+              >
+                <ClipboardCheck className="w-3 h-3" />
+                资产来源
+              </button>
+            )}
+
             {/* Turnaround Sheet Button */}
             <button 
               onClick={onOpenTurnaround}
@@ -181,7 +264,7 @@ const CharacterCard: React.FC<CharacterCardProps> = ({
               }`}
             >
               <Grid3x3 className="w-3 h-3" />
-              造型九宫格
+              查看/验收定妆
               {character.turnaround?.status === 'completed' && (
                 <Check className="w-2.5 h-2.5" />
               )}
@@ -196,9 +279,20 @@ const CharacterCard: React.FC<CharacterCardProps> = ({
                   onUpload={onUpload}
                   onGenerate={onGenerate}
                   isGenerating={isGenerating}
-                  uploadLabel="上传"
+                  uploadLabel="替换标准图"
                 />
               </div>
+            )}
+
+            {character.casting && !hasLockedCasting && (
+              <button
+                onClick={onOpenCastingFlow}
+                disabled={isGenerating}
+                className="w-full py-1.5 bg-[var(--accent-bg)] hover:bg-[var(--accent-hover-bg)] text-[var(--accent-text)] rounded text-[10px] font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 border border-[var(--accent-border)] transition-colors disabled:opacity-30"
+              >
+                <Check className="w-3 h-3" />
+                继续定妆
+              </button>
             )}
 
             <button
@@ -227,13 +321,67 @@ const CharacterCard: React.FC<CharacterCardProps> = ({
 
         <div className="mb-3 border border-[var(--border-primary)] rounded-lg p-2.5 bg-[var(--bg-elevated)]/40">
           <div className="flex items-center justify-between mb-2">
-            <span className="text-[10px] font-mono text-[var(--text-tertiary)] uppercase tracking-wider">角色参考图</span>
+            <span className="text-[10px] font-mono text-[var(--text-tertiary)] uppercase tracking-wider">角色定妆标准</span>
+            <label className="px-2 py-1 bg-[var(--bg-hover)] border border-[var(--border-secondary)] rounded text-[9px] font-bold uppercase tracking-wider text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer flex items-center gap-1">
+              <Upload className="w-3 h-3" />
+              上传角色标准图
+              <input
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={handleStandardImageChange}
+              />
+            </label>
+          </div>
+          <span className="text-[9px] text-[var(--text-muted)]">
+            后续分镜、关键帧和视频将以此为角色标准形象。
+          </span>
+          {character.casting?.sourceImage && !hasLockedCasting && (
+            <button
+              onClick={onOpenCastingFlow}
+              className="mt-2 w-full flex items-center gap-2 p-2 rounded border border-[var(--border-primary)] hover:border-[var(--border-secondary)] transition-colors text-left"
+            >
+              <img src={character.casting.sourceImage} alt="角色标准图" className="w-10 h-10 rounded object-cover" />
+              <span className="text-[10px] text-[var(--text-secondary)]">
+                {castingStatusLabel || '继续完成角色定妆流程'}
+              </span>
+            </button>
+          )}
+          {shouldShowIdentityShapeGuardBlock && (
+            <div className="mt-2 rounded border border-[var(--accent-border)] bg-[var(--accent-bg)]/20 p-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-bold text-[var(--accent-text)]">形体守卫</span>
+                <span className="text-[9px] font-mono text-[var(--text-tertiary)]">
+                  {activeIdentityShapeGuard ? `v${activeIdentityShapeGuard.version} · ${identityShapeGuardStatusLabel}` : '未生成'}
+                </span>
+              </div>
+              <p className="mt-1 text-[9px] leading-relaxed text-[var(--text-secondary)] line-clamp-2">
+                {activeIdentityShapeGuard?.summary || '当前定妆已通过，但形体守卫尚未提炼。打开定妆并重新点击「通过」后会自动生成。'}
+              </p>
+              {activeIdentityShapeGuard && activeIdentityShapeGuard.mustPreserve.length > 0 && (
+                <p className="mt-1 text-[9px] leading-relaxed text-[var(--text-muted)] line-clamp-1">
+                  保持：{activeIdentityShapeGuard.mustPreserve.slice(0, 2).join('；')}
+                </p>
+              )}
+              <button
+                onClick={onOpenTurnaround}
+                className="mt-2 w-full py-1.5 rounded bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[10px] font-bold text-[var(--accent-text)] border border-[var(--accent-border)] transition-colors"
+              >
+                查看/确认形体守卫
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="mb-3 border border-[var(--border-primary)] rounded-lg p-2.5 bg-[var(--bg-elevated)]/40">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-[10px] font-mono text-[var(--text-tertiary)] uppercase tracking-wider">外形参考</span>
             {shapeReferenceImage && (
               <button
                 onClick={onClearShapeReference}
                 disabled={isGenerating}
                 className="text-[9px] text-[var(--text-tertiary)] hover:text-[var(--text-primary)] disabled:opacity-30"
-                title="清除角色参考图"
+                title="清除外形参考"
               >
                 <X className="w-3 h-3" />
               </button>
@@ -242,7 +390,7 @@ const CharacterCard: React.FC<CharacterCardProps> = ({
           <div className="flex items-center gap-2">
             <label className="px-2 py-1 bg-[var(--bg-hover)] border border-[var(--border-secondary)] rounded text-[9px] font-bold uppercase tracking-wider text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer flex items-center gap-1">
               <Upload className="w-3 h-3" />
-              上传角色参考图
+              上传外形参考
               <input
                 type="file"
                 accept="image/*"
@@ -250,15 +398,15 @@ const CharacterCard: React.FC<CharacterCardProps> = ({
                 onChange={handleShapeReferenceChange}
               />
             </label>
-            <span className="text-[9px] text-[var(--text-muted)]">仅参考角色外形，风格遵循剧本</span>
+            <span className="text-[9px] text-[var(--text-muted)]">仅用于轮廓、比例和姿态参考，不作为角色定妆标准</span>
           </div>
           {shapeReferenceImage && (
             <button
               onClick={() => onImageClick(shapeReferenceImage)}
               className="mt-2 w-full flex items-center gap-2 p-2 rounded border border-[var(--border-primary)] hover:border-[var(--border-secondary)] transition-colors text-left"
             >
-              <img src={shapeReferenceImage} alt="角色参考图" className="w-10 h-10 rounded object-cover" />
-              <span className="text-[10px] text-[var(--text-secondary)]">已设置角色参考图，下次生成将生效</span>
+              <img src={shapeReferenceImage} alt="角色外形参考" className="w-10 h-10 rounded object-cover" />
+              <span className="text-[10px] text-[var(--text-secondary)]">已设置外形参考，下次生成将作为辅助轮廓参考</span>
             </button>
           )}
         </div>

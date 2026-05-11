@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 1,
+  "layer": "B-Y",
+  "target": "xiaoshou-final-forest-bridge",
+  "status": "defined",
+  "requiresLayerA": true,
+  "layerAVerdictPath": "docs/plans/video-generation-official-pack-continuity/artifacts-keyframe-pivot/phase-alpha/character-asset-pack-v1/layer-A-verdict.json",
+  "blockedBehavior": {
+    "ifMissingLayerA": "Write blocked-run.json and do not call provider.",
+    "ifLayerAFails": "Write blocked-run.json and do not call provider.",
+    "ifPairFails": "Regenerate once. If both selected pairs fail twice, stop Y path."
+  },
+  "providerPolicy": {
+    "phase": "alpha-doc",
+    "realProviderCallsAllowed": false,
+    "primaryImageModel": "doubao-seedream-4-5-251128",
+    "fallbackImageModels": [
+      "doubao-seedream-5-0-260128"
+    ]
+  },
+  "sourceAssets": {
+    "targetPanel01": "docs/plans/video-generation-official-pack-continuity/artifacts-video-quality-research/target-pack-v1/target-panel-01.png",
+    "targetPanel05": "docs/plans/video-generation-official-pack-continuity/artifacts-video-quality-research/target-pack-v1/target-panel-05.png",
+    "officialSource": "docs/plans/video-generation-official-pack-continuity/artifacts-video-quality-research/target-pack-v1/official-source.png",
+    "officialTurnaround": "docs/plans/video-generation-official-pack-continuity/artifacts-video-quality-research/target-pack-v1/official-turnaround.png",
+    "layerAAssetDir": "docs/plans/video-generation-official-pack-continuity/artifacts-keyframe-pivot/phase-alpha/character-asset-pack-v1"
+  },
+  "sharedIdentityLock": "same Xiaoshou identity, same plush material, same accessories, same compact mint-green round body",
+  "sharedCompositionLock": "same forest stream wooden bridge scene, tiny motion only, identity preservation higher priority than action",
+  "shots": [
+    {
+      "shotId": "kf-panel01-static-v1",
+      "model": "doubao-seedream-4-5-251128",
+      "sourcePanel": "targetPanel01",
+      "outputDir": "docs/plans/video-generation-official-pack-continuity/artifacts-keyframe-pivot/phase-alpha/keyframe-pairs/kf-panel01-static-v1",
+      "startFramePath": "docs/plans/video-generation-official-pack-continuity/artifacts-keyframe-pivot/phase-alpha/keyframe-pairs/kf-panel01-static-v1/start.png",
+      "endFramePath": "docs/plans/video-generation-official-pack-continuity/artifacts-keyframe-pivot/phase-alpha/keyframe-pairs/kf-panel01-static-v1/end.png",
+      "manifestPath": "docs/plans/video-generation-official-pack-continuity/artifacts-keyframe-pivot/phase-alpha/keyframe-pairs/kf-panel01-static-v1/keyframe-manifest.json",
+      "contactSheetPath": "docs/plans/video-generation-official-pack-continuity/artifacts-keyframe-pivot/phase-alpha/keyframe-pairs/kf-panel01-static-v1/contact-sheet.png",
+      "verdictPath": "docs/plans/video-generation-official-pack-continuity/artifacts-keyframe-pivot/phase-alpha/keyframe-pairs/kf-panel01-static-v1/layer-B-Y-verdict.json",
+      "startFramePrompt": "Create the start frame for a near-static shot based on target panel 01. Xiaoshou is the same mint-green plush creature in the forest stream wooden bridge scene. Preserve exact identity, accessories, camera angle, mossy rocks, shallow stream, and bridge relationship. No text, no watermark, no redesign.",
+      "endFramePrompt": "Create the end frame for the same shot, only a tiny safe change from the start frame: Xiaoshou blinks or makes a very small cautious lean while remaining in the same composition. Preserve the same identity, plush material, daisy, ear ring, cheek marks, bridge, stream, mossy rocks, and lighting.",
+      "identityLock": "same Xiaoshou identity, same plush material, same accessories",
+      "compositionLock": "same shot composition, tiny motion only",
+      "referenceAssets": [
+        "targetPanel01",
+        "officialSource",
+        "officialTurnaround",
+        "layerAAssetDir/asset-front.png",
+        "layerAAssetDir/asset-pose-rest.png"
+      ]
+    },
+    {
+      "shotId": "kf-panel05-static-v1",
+      "model": "doubao-seedream-4-5-251128",
+      "sourcePanel": "targetPanel05",
+      "outputDir": "docs/plans/video-generation-official-pack-continuity/artifacts-keyframe-pivot/phase-alpha/keyframe-pairs/kf-panel05-static-v1",
+      "startFramePath": "docs/plans/video-generation-official-pack-continuity/artifacts-keyframe-pivot/phase-alpha/keyframe-pairs/kf-panel05-static-v1/start.png",
+      "endFramePath": "docs/plans/video-generation-official-pack-continuity/artifacts-keyframe-pivot/phase-alpha/keyframe-pairs/kf-panel05-static-v1/end.png",
+      "manifestPath": "docs/plans/video-generation-official-pack-continuity/artifacts-keyframe-pivot/phase-alpha/keyframe-pairs/kf-panel05-static-v1/keyframe-manifest.json",
+      "contactSheetPath": "docs/plans/video-generation-official-pack-continuity/artifacts-keyframe-pivot/phase-alpha/keyframe-pairs/kf-panel05-static-v1/contact-sheet.png",
+      "verdictPath": "docs/plans/video-generation-official-pack-continuity/artifacts-keyframe-pivot/phase-alpha/keyframe-pairs/kf-panel05-static-v1/layer-B-Y-verdict.json",
+      "startFramePrompt": "Create the start frame for target panel 05 as a stable low-motion shot. Xiaoshou is beside the wooden bridge and shallow stream. Preserve the exact mint-green plush identity, large green eyes, cream face patch, pink cheeks and paws, green cheek marks, white daisy, and gold ear ring.",
+      "endFramePrompt": "Create the end frame for the same panel 05 shot with only a tiny eye movement or small cautious lean. Keep camera composition and scene relation unchanged. If motion would change identity or scene, keep the image almost still.",
+      "identityLock": "same Xiaoshou identity, same plush material, same accessories",
+      "compositionLock": "same shot composition, tiny motion only",
+      "referenceAssets": [
+        "targetPanel05",
+        "officialSource",
+        "officialTurnaround",
+        "layerAAssetDir/asset-three-quarter.png",
+        "layerAAssetDir/asset-pose-peek.png"
+      ]
+    }
+  ],
+  "manualVerdict": {
+    "required": true,
+    "passRequirement": "Each Y-path pair passes only if start and end frames are the same Xiaoshou and the same shot, with no identity drift before video generation."
+  }
+}

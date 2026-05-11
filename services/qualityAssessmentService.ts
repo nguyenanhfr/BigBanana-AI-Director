@@ -1,16 +1,32 @@
-import { ScriptData, Shot, ShotQualityAssessment, QualityCheck } from '../types';
-import { findSceneByIdCompat } from './storyboardIdUtils';
+import type { ScriptData, Shot, ShotQualityAssessment, QualityCheck } from '../types.ts';
+import { shouldAssessShotAsStoryboardGrid } from './qualityAssessmentModeService.ts';
+import { findSceneByIdCompat } from './storyboardIdUtils.ts';
 
-const QUALITY_SCHEMA_VERSION = 1;
+export const QUALITY_SCHEMA_VERSION = 1.1;
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 
+const normalizeVideoModelIdForCapability = (modelId?: string): string => {
+  const id = (modelId || '').trim().toLowerCase();
+  if (id.startsWith('xima-doubao-seedance')) return id.slice('xima-'.length);
+  if (id.startsWith('xima/doubao-seedance')) return id.slice('xima/'.length);
+  if (id.startsWith('apiflow/doubao-seedance')) return id.slice('apiflow/'.length);
+  return id;
+};
+
 const resolveSupportsEndFrame = (modelId?: string): boolean => {
-  const id = (modelId || '').toLowerCase();
+  const id = normalizeVideoModelIdForCapability(modelId);
   if (!id) return false;
-  if (id.startsWith('sora') || id.startsWith('doubao-seedance')) return false;
+  if (id.startsWith('sora')) return false;
+  if (id.startsWith('doubao-seedance')) return id.startsWith('doubao-seedance-2-0');
   return true;
 };
+
+const hasApprovedStoryboardGridAnchor = (shot: Shot): boolean =>
+  shouldAssessShotAsStoryboardGrid(shot) &&
+  shot.nineGrid?.status === 'completed' &&
+  !!shot.nineGrid?.imageUrl &&
+  shot.nineGrid.contractPolicy?.reviewStatus === 'approved';
 
 const pickCheck = (
   key: string,
@@ -149,6 +165,48 @@ const evaluateAssetCoverage = (shot: Shot, scriptData?: ScriptData | null): Qual
 };
 
 const evaluateKeyframeExecution = (shot: Shot): QualityCheck => {
+  if (shouldAssessShotAsStoryboardGrid(shot)) {
+    const grid = shot.nineGrid;
+    const isApprovedGrid = hasApprovedStoryboardGridAnchor(shot);
+    let score = 0;
+    let stateDetail = '';
+
+    if (isApprovedGrid) {
+      score = 100;
+      stateDetail = '九宫分镜已生成并通过视频身份锚点验收（100分）。';
+    } else if (grid?.status === 'completed' && grid.imageUrl) {
+      score = 65;
+      stateDetail = '九宫分镜图片已生成，但尚未通过视频身份锚点验收（65分）。';
+    } else if (grid?.status === 'generating_image' || grid?.status === 'generating_panels') {
+      score = 45;
+      stateDetail = `九宫分镜正在生成中：${grid.status}（45分）。`;
+    } else if (grid?.status === 'panels_ready') {
+      score = 40;
+      stateDetail = '九宫分镜描述已生成，尚未确认生成图片（40分）。';
+    } else if (grid?.status === 'failed') {
+      score = 10;
+      stateDetail = '九宫分镜生成失败（10分）。';
+    } else {
+      score = 20;
+      stateDetail = '九宫视频模式尚未准备九宫分镜锚点（20分）。';
+    }
+
+    const details = [
+      '规则：九宫视频模式按九宫分镜锚点评分，不要求关键帧锚点。',
+      stateDetail,
+      `九宫状态：${grid?.status || '未生成'}，${grid?.imageUrl ? '已出图' : '未出图'}，身份锚点验收：${grid?.contractPolicy?.reviewStatus || '未验收'}`,
+      `总分：${Math.round(score)}/100`,
+    ].join('\n');
+
+    return pickCheck(
+      'keyframe-execution',
+      'Storyboard Grid Anchor Readiness',
+      score,
+      30,
+      details
+    );
+  }
+
   const startFrame = shot.keyframes?.find((frame) => frame.type === 'start');
   const endFrame = shot.keyframes?.find((frame) => frame.type === 'end');
   const supportsEndFrame = resolveSupportsEndFrame(shot.videoModel);
@@ -246,6 +304,48 @@ const evaluateVideoExecution = (shot: Shot): QualityCheck => {
 };
 
 const evaluateContinuity = (shot: Shot): QualityCheck => {
+  if (shouldAssessShotAsStoryboardGrid(shot)) {
+    const grid = shot.nineGrid;
+    const isApprovedGrid = hasApprovedStoryboardGridAnchor(shot);
+    const roleAcceptanceStatus = grid?.roleToStoryboardAcceptance?.status;
+
+    let score = 0;
+    let stateDetail = '';
+    if (isApprovedGrid) {
+      score = roleAcceptanceStatus === 'approved' || !roleAcceptanceStatus ? 95 : 88;
+      stateDetail = roleAcceptanceStatus === 'needs-review' || roleAcceptanceStatus === 'rejected'
+        ? '九宫分镜已人工确认为视频身份锚点，自动角色一致性风险已由人工验收承接。'
+        : '九宫分镜已作为连续视频参考锚点。';
+    } else if (grid?.status === 'completed' && grid.imageUrl) {
+      score = 60;
+      stateDetail = '九宫分镜已出图但未通过身份锚点验收，连续性仍需人工确认。';
+    } else if (grid?.status === 'generating_image' || grid?.status === 'generating_panels') {
+      score = 45;
+      stateDetail = '九宫分镜仍在生成中，连续性待验收。';
+    } else if (grid?.status === 'panels_ready') {
+      score = 40;
+      stateDetail = '九宫分镜描述已生成但尚未出图，连续性待确认。';
+    } else {
+      score = 25;
+      stateDetail = '九宫视频模式尚未准备可用分镜参考。';
+    }
+
+    const details = [
+      '规则：九宫视频模式使用已验收的九宫分镜作为连续性锚点，不要求关键帧锚点。',
+      stateDetail,
+      `九宫状态：${grid?.status || '未生成'}，身份锚点验收：${grid?.contractPolicy?.reviewStatus || '未验收'}，自动一致性：${roleAcceptanceStatus || '未检测'}`,
+      `总分：${Math.round(score)}/100`,
+    ].join('\n');
+
+    return pickCheck(
+      'continuity-risk',
+      'Storyboard Grid Continuity',
+      score,
+      10,
+      details
+    );
+  }
+
   const startFrame = shot.keyframes?.find((frame) => frame.type === 'start');
   const endFrame = shot.keyframes?.find((frame) => frame.type === 'end');
   const supportsEndFrame = resolveSupportsEndFrame(shot.videoModel);

@@ -1,0 +1,180 @@
+{
+  "schemaVersion": 1,
+  "layer": "A",
+  "target": "xiaoshou-final-forest-bridge",
+  "status": "defined",
+  "productGate": {
+    "status": "closed",
+    "reason": "Layer A/B/C v3 tripath artifacts have not passed manual review."
+  },
+  "providerPolicy": {
+    "phase": "alpha-doc",
+    "realProviderCallsAllowed": false,
+    "primaryImageModel": "doubao-seedream-4-5-251128",
+    "fallbackImageModels": [
+      "doubao-seedream-5-0-260128"
+    ],
+    "note": "Model names were observed from the Xima /v1/models list. Direct Seedance official key and billing are still a Phase alpha-run gate."
+  },
+  "sourceAssets": {
+    "rawXiaoshouSource": "/Users/zzh/Desktop/xiaoshou.png",
+    "targetStoryboard": "docs/plans/video-generation-official-pack-continuity/artifacts-video-quality-research/target-pack-v1/target-storyboard.png",
+    "officialSource": "docs/plans/video-generation-official-pack-continuity/artifacts-video-quality-research/target-pack-v1/official-source.png",
+    "officialTurnaround": "docs/plans/video-generation-official-pack-continuity/artifacts-video-quality-research/target-pack-v1/official-turnaround.png",
+    "targetManifest": "docs/plans/video-generation-official-pack-continuity/artifacts-video-quality-research/target-pack-v1/target-manifest.json"
+  },
+  "sharedAcceptanceTraits": [
+    "mint-green round fluffy plush body",
+    "large green eyes",
+    "cream face patch",
+    "pink cheeks and paws",
+    "green triangular cheek marks",
+    "white daisy hair accessory",
+    "gold ear ring",
+    "same Xiaoshou identity across all generated assets"
+  ],
+  "sharedRejectedDriftPatterns": [
+    "horns",
+    "long ears",
+    "goat, deer, dog, cat, human, or generic mascot redesign",
+    "quadruped animal body",
+    "elongated body",
+    "hard-shell texture",
+    "missing daisy or gold ear ring",
+    "changed fur color",
+    "realistic animal fur instead of plush material"
+  ],
+  "runs": [
+    {
+      "id": "asset-seedream-front-v1",
+      "model": "doubao-seedream-4-5-251128",
+      "outputPath": "docs/plans/video-generation-official-pack-continuity/artifacts-keyframe-pivot/phase-alpha/character-asset-pack-v1/asset-front.png",
+      "prompt": "Create a clean front-view character reference for Xiaoshou, the exact mint-green round fluffy plush creature from the supplied source and target storyboard. Preserve large green eyes, cream face patch, pink cheeks and paws, green triangular cheek marks, white daisy hair accessory, and gold ear ring. Neutral pose, full body visible, simple forest-bridge-compatible lighting, no text, no labels, no redesign.",
+      "referenceAssets": [
+        "rawXiaoshouSource",
+        "officialSource",
+        "targetStoryboard"
+      ],
+      "acceptanceTraits": [
+        "front view",
+        "full body visible",
+        "all core accessories visible"
+      ],
+      "rejectedDriftPatterns": [
+        "front view becomes human",
+        "missing daisy",
+        "missing ear ring"
+      ]
+    },
+    {
+      "id": "asset-seedream-side-v1",
+      "model": "doubao-seedream-4-5-251128",
+      "outputPath": "docs/plans/video-generation-official-pack-continuity/artifacts-keyframe-pivot/phase-alpha/character-asset-pack-v1/asset-side.png",
+      "prompt": "Create a left side-view character reference for the same Xiaoshou identity. Keep the round mint-green fluffy plush body, cream face patch visible in profile, pink paws, green cheek marks, white daisy hair accessory, and gold ear ring. The silhouette must remain compact and plush, not long-bodied or animal-realistic. No text, no labels, no background clutter.",
+      "referenceAssets": [
+        "rawXiaoshouSource",
+        "officialTurnaround",
+        "targetStoryboard"
+      ],
+      "acceptanceTraits": [
+        "side view",
+        "compact plush silhouette",
+        "same face and accessory identity"
+      ],
+      "rejectedDriftPatterns": [
+        "long ears",
+        "goat or deer profile",
+        "quadruped stance"
+      ]
+    },
+    {
+      "id": "asset-seedream-3q-v1",
+      "model": "doubao-seedream-4-5-251128",
+      "outputPath": "docs/plans/video-generation-official-pack-continuity/artifacts-keyframe-pivot/phase-alpha/character-asset-pack-v1/asset-three-quarter.png",
+      "prompt": "Create a three-quarter view of Xiaoshou matching the approved source identity. Preserve mint-green plush body, large green eyes, cream face, pink cheeks and paws, green triangular cheek marks, daisy accessory, and gold ear ring. The pose should be stable and readable for later storyboard generation. No text, no collage, no extra characters.",
+      "referenceAssets": [
+        "rawXiaoshouSource",
+        "officialSource",
+        "officialTurnaround"
+      ],
+      "acceptanceTraits": [
+        "three-quarter view",
+        "same plush material",
+        "same facial proportions"
+      ],
+      "rejectedDriftPatterns": [
+        "humanized face",
+        "new accessory set",
+        "different eye color"
+      ]
+    },
+    {
+      "id": "asset-seedream-pose-walk-v1",
+      "model": "doubao-seedream-4-5-251128",
+      "outputPath": "docs/plans/video-generation-official-pack-continuity/artifacts-keyframe-pivot/phase-alpha/character-asset-pack-v1/asset-pose-walk.png",
+      "prompt": "Create a gentle walking pose for Xiaoshou on the forest bridge path. Keep motion simple and identity exact: mint-green round fluffy plush creature, large green eyes, cream face, pink cheeks and paws, green cheek marks, white daisy, gold ear ring. The walk must not stretch the body or turn the character into a quadruped animal.",
+      "referenceAssets": [
+        "rawXiaoshouSource",
+        "targetStoryboard",
+        "officialTurnaround"
+      ],
+      "acceptanceTraits": [
+        "gentle walking pose",
+        "upright plush body",
+        "identity preserved under motion"
+      ],
+      "rejectedDriftPatterns": [
+        "body stretch",
+        "four-legged walk",
+        "species change"
+      ]
+    },
+    {
+      "id": "asset-seedream-pose-peek-v1",
+      "model": "doubao-seedream-4-5-251128",
+      "outputPath": "docs/plans/video-generation-official-pack-continuity/artifacts-keyframe-pivot/phase-alpha/character-asset-pack-v1/asset-pose-peek.png",
+      "prompt": "Create a cautious peek pose for Xiaoshou near mossy rocks and a small wooden bridge. Preserve the exact mint-green plush identity and all accessories. The pose should support a tiny lean or peek motion for video, with no new anatomy, no horns, no long ears, and no humanization.",
+      "referenceAssets": [
+        "rawXiaoshouSource",
+        "targetStoryboard",
+        "officialSource"
+      ],
+      "acceptanceTraits": [
+        "peek pose",
+        "forest bridge context compatible",
+        "tiny motion friendly"
+      ],
+      "rejectedDriftPatterns": [
+        "animal snout",
+        "human hands",
+        "missing cheek marks"
+      ]
+    },
+    {
+      "id": "asset-seedream-pose-rest-v1",
+      "model": "doubao-seedream-4-5-251128",
+      "outputPath": "docs/plans/video-generation-official-pack-continuity/artifacts-keyframe-pivot/phase-alpha/character-asset-pack-v1/asset-pose-rest.png",
+      "prompt": "Create a near-static resting pose for Xiaoshou beside the shallow stream and wooden bridge. Preserve the approved Xiaoshou identity exactly. The image should be suitable for low-motion video generation: subtle breathing, blink, tiny eye movement only. No text, no watermark, no redesign.",
+      "referenceAssets": [
+        "rawXiaoshouSource",
+        "targetStoryboard",
+        "officialSource"
+      ],
+      "acceptanceTraits": [
+        "near-static resting pose",
+        "low-motion compatible",
+        "scene relationship preserved"
+      ],
+      "rejectedDriftPatterns": [
+        "scene replaces forest bridge",
+        "generic mascot",
+        "missing accessories"
+      ]
+    }
+  ],
+  "manualVerdict": {
+    "required": true,
+    "verdictPath": "docs/plans/video-generation-official-pack-continuity/artifacts-keyframe-pivot/phase-alpha/character-asset-pack-v1/layer-A-verdict.json",
+    "passRequirement": "All selected Layer A assets preserve Xiaoshou identity and can be reused by both W and Y paths."
+  }
+}

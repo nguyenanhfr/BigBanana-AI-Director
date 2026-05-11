@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { X, Loader2, RefreshCw, Grid3x3, AlertCircle, Edit2, Save, ArrowRight, Wand2, ImagePlus } from 'lucide-react';
+import { X, Loader2, RefreshCw, Grid3x3, AlertCircle, Edit2, Save, ArrowRight, Wand2, ImagePlus, CheckCircle, XCircle, ClipboardCheck } from 'lucide-react';
 import { Character, CharacterTurnaroundPanel } from '../../types';
 import { CHARACTER_TURNAROUND_LAYOUT } from '../../services/aiService';
 
@@ -11,6 +11,13 @@ interface TurnaroundModalProps {
   onUpdatePanel: (charId: string, index: number, panel: Partial<CharacterTurnaroundPanel>) => void;
   onRegenerate: (charId: string) => void;
   onRegenerateImage: (charId: string) => void; // 仅重新生成图片（保留已有的视角描述）
+  onReview: (charId: string, reviewStatus: 'approved' | 'rejected') => void;
+  onConfirmIdentityShapeGuard: (charId: string, version: number) => void;
+  onSaveIdentityShapeGuard: (
+    charId: string,
+    input: { summary: string; mustPreserve: string[]; mustAvoid: string[] }
+  ) => void;
+  onOpenAudit?: () => void;
   onImageClick: (imageUrl: string) => void;
 }
 
@@ -22,12 +29,22 @@ const TurnaroundModal: React.FC<TurnaroundModalProps> = ({
   onUpdatePanel,
   onRegenerate,
   onRegenerateImage,
+  onReview,
+  onConfirmIdentityShapeGuard,
+  onSaveIdentityShapeGuard,
+  onOpenAudit,
   onImageClick,
 }) => {
   const turnaround = character.turnaround;
   const [editingPanel, setEditingPanel] = useState<number | null>(null);
   const [editForm, setEditForm] = useState<{ viewAngle: string; shotSize: string; description: string }>({
     viewAngle: '', shotSize: '', description: ''
+  });
+  const [isEditingIdentityShapeGuard, setIsEditingIdentityShapeGuard] = useState(false);
+  const [identityShapeGuardEditForm, setIdentityShapeGuardEditForm] = useState({
+    summary: '',
+    mustPreserveText: '',
+    mustAvoidText: '',
   });
 
   // 当编辑面板时，初始化编辑表单
@@ -48,6 +65,22 @@ const TurnaroundModal: React.FC<TurnaroundModalProps> = ({
   const hasFailed = turnaround?.status === 'failed';
   const isCompleted = turnaround?.status === 'completed' && turnaround?.imageUrl;
   const hasNoPanels = !turnaround || turnaround.status === 'pending';
+  const reviewStatus = turnaround?.reviewStatus || 'pending';
+  const identityShapeGuardVersions = [...(character.casting?.identityShapeGuardVersions || [])]
+    .filter((item) => item.status !== 'archived')
+    .sort((a, b) => a.version - b.version);
+  const activeIdentityShapeGuard =
+    identityShapeGuardVersions.find((item) => item.version === character.casting?.identityShapeGuardActiveVersion) ||
+    identityShapeGuardVersions[identityShapeGuardVersions.length - 1];
+
+  useEffect(() => {
+    if (!activeIdentityShapeGuard || isEditingIdentityShapeGuard) return;
+    setIdentityShapeGuardEditForm({
+      summary: activeIdentityShapeGuard.summary,
+      mustPreserveText: activeIdentityShapeGuard.mustPreserve.join('\n'),
+      mustAvoidText: activeIdentityShapeGuard.mustAvoid.join('\n'),
+    });
+  }, [activeIdentityShapeGuard?.id, activeIdentityShapeGuard?.version, isEditingIdentityShapeGuard]);
 
   const handlePanelClick = (index: number) => {
     if (isPanelsReady) {
@@ -66,6 +99,41 @@ const TurnaroundModal: React.FC<TurnaroundModalProps> = ({
     if (turnaround?.panels && turnaround.panels.length === 9) {
       onConfirmPanels(character.id, turnaround.panels);
     }
+  };
+
+  const parseIdentityShapeGuardLines = (input: string): string[] =>
+    input
+      .split(/\n|；|;/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+
+  const startIdentityShapeGuardEdit = () => {
+    if (!activeIdentityShapeGuard) return;
+    setIdentityShapeGuardEditForm({
+      summary: activeIdentityShapeGuard.summary,
+      mustPreserveText: activeIdentityShapeGuard.mustPreserve.join('\n'),
+      mustAvoidText: activeIdentityShapeGuard.mustAvoid.join('\n'),
+    });
+    setIsEditingIdentityShapeGuard(true);
+  };
+
+  const cancelIdentityShapeGuardEdit = () => {
+    setIsEditingIdentityShapeGuard(false);
+    if (!activeIdentityShapeGuard) return;
+    setIdentityShapeGuardEditForm({
+      summary: activeIdentityShapeGuard.summary,
+      mustPreserveText: activeIdentityShapeGuard.mustPreserve.join('\n'),
+      mustAvoidText: activeIdentityShapeGuard.mustAvoid.join('\n'),
+    });
+  };
+
+  const saveIdentityShapeGuardEdit = () => {
+    const summary = identityShapeGuardEditForm.summary.trim();
+    const mustPreserve = parseIdentityShapeGuardLines(identityShapeGuardEditForm.mustPreserveText);
+    const mustAvoid = parseIdentityShapeGuardLines(identityShapeGuardEditForm.mustAvoidText);
+    if (!summary || (mustPreserve.length === 0 && mustAvoid.length === 0)) return;
+    onSaveIdentityShapeGuard(character.id, { summary, mustPreserve, mustAvoid });
+    setIsEditingIdentityShapeGuard(false);
   };
 
   return (
@@ -88,7 +156,7 @@ const TurnaroundModal: React.FC<TurnaroundModalProps> = ({
             <div className="flex items-center gap-2">
               <Grid3x3 className="w-4 h-4 text-[var(--accent-text)]" />
               <h3 className="text-sm font-bold text-[var(--text-primary)]">
-                {character.name} - 造型九宫格
+                {`${character.name} - 角色定妆`}
               </h3>
             </div>
             {isPanelsReady && (
@@ -98,11 +166,21 @@ const TurnaroundModal: React.FC<TurnaroundModalProps> = ({
             )}
             {isCompleted && (
               <span className="text-[10px] text-[var(--success-text)] font-bold uppercase tracking-wider bg-[var(--success-bg)] px-2 py-0.5 rounded border border-[var(--success-border)]">
-                已完成
+                {reviewStatus === 'approved' ? '已验收' : reviewStatus === 'rejected' ? '需修正' : '待验收'}
               </span>
             )}
           </div>
           <div className="flex items-center gap-2">
+            {isCompleted && onOpenAudit && (
+              <button
+                onClick={onOpenAudit}
+                className="px-3 py-1.5 bg-[var(--bg-hover)] hover:bg-[var(--border-secondary)] text-[var(--text-secondary)] rounded-lg text-[10px] font-bold uppercase tracking-wider transition-colors flex items-center gap-1.5"
+                title="查看角色定妆生成记录"
+              >
+                <ClipboardCheck className="w-3 h-3" />
+                生成记录
+              </button>
+            )}
             {isCompleted && (
               <button
                 onClick={() => onRegenerateImage(character.id)}
@@ -139,7 +217,7 @@ const TurnaroundModal: React.FC<TurnaroundModalProps> = ({
             <div className="flex flex-col items-center justify-center py-20">
               <Grid3x3 className="w-16 h-16 text-[var(--text-muted)] mb-6 opacity-30" />
               <h4 className="text-lg font-bold text-[var(--text-primary)] mb-2">
-                角色造型九宫格
+                角色定妆
               </h4>
               <p className="text-sm text-[var(--text-tertiary)] mb-2 text-center max-w-md">
                 生成角色的多视角参考图（正面、侧面、背面、俯视、仰视等），
@@ -154,7 +232,7 @@ const TurnaroundModal: React.FC<TurnaroundModalProps> = ({
                 className="px-6 py-3 bg-[var(--btn-primary-bg)] hover:bg-[var(--btn-primary-hover)] text-[var(--btn-primary-text)] rounded-lg text-sm font-bold uppercase tracking-wider transition-all flex items-center gap-2 shadow-lg shadow-[var(--btn-primary-shadow)] disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 <Wand2 className="w-4 h-4" />
-                生成造型九宫格
+                生成角色定妆
               </button>
             </div>
           )}
@@ -372,6 +450,163 @@ const TurnaroundModal: React.FC<TurnaroundModalProps> = ({
                   onClick={() => onImageClick(turnaround.imageUrl!)}
                 />
               </div>
+
+              <div className="rounded-lg border border-[var(--border-primary)] bg-[var(--bg-surface)] p-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+                <div>
+                  <h4 className="text-xs font-bold text-[var(--text-primary)]">角色定妆验收</h4>
+                  <p className="text-[11px] text-[var(--text-muted)] mt-1">
+                    {reviewStatus === 'approved'
+                      ? '已通过人工验收，可用于角色定妆。'
+                      : reviewStatus === 'rejected'
+                        ? '当前九宫格已退回，请重新生成或调整后再验收。'
+                        : '确认角色身份、视角和核心特征无偏移后再通过。'}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => onReview(character.id, 'rejected')}
+                    className="px-3 py-2 bg-[var(--error-bg)] hover:bg-[var(--error-hover-bg)] text-[var(--error-text)] border border-[var(--error-border)] rounded-lg text-[10px] font-bold uppercase tracking-wider transition-colors flex items-center gap-1.5"
+                  >
+                    <XCircle className="w-3.5 h-3.5" />
+                    退回
+                  </button>
+                  <button
+                    onClick={() => onReview(character.id, 'approved')}
+                    className="px-3 py-2 bg-[var(--btn-primary-bg)] hover:bg-[var(--btn-primary-hover)] text-[var(--btn-primary-text)] rounded-lg text-[10px] font-bold uppercase tracking-wider transition-colors flex items-center gap-1.5"
+                  >
+                    <CheckCircle className="w-3.5 h-3.5" />
+                    通过
+                  </button>
+                </div>
+              </div>
+
+              {activeIdentityShapeGuard ? (
+                <div className="rounded-lg border border-[var(--accent-border)] bg-[var(--accent-bg)]/20 p-4">
+                  <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <CheckCircle className="w-4 h-4 text-[var(--accent-text)]" />
+                        <h4 className="text-xs font-bold text-[var(--text-primary)]">形体守卫</h4>
+                        <span className="text-[10px] font-mono text-[var(--text-tertiary)]">
+                          v{activeIdentityShapeGuard.version} · {activeIdentityShapeGuard.source} · {activeIdentityShapeGuard.status}
+                        </span>
+                      </div>
+                      {!isEditingIdentityShapeGuard && (
+                        <p className="mt-2 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                          {activeIdentityShapeGuard.summary}
+                        </p>
+                      )}
+                    </div>
+                    {!isEditingIdentityShapeGuard && (
+                      <div className="flex shrink-0 items-center gap-2">
+                        <button
+                          onClick={startIdentityShapeGuardEdit}
+                          className="px-3 py-2 bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--accent-text)] border border-[var(--accent-border)] rounded-lg text-[10px] font-bold uppercase tracking-wider transition-colors flex items-center gap-1.5"
+                        >
+                          <Edit2 className="w-3.5 h-3.5" />
+                          编辑形体守卫
+                        </button>
+                        <button
+                          onClick={() => onConfirmIdentityShapeGuard(character.id, activeIdentityShapeGuard.version)}
+                          disabled={activeIdentityShapeGuard.status === 'confirmed'}
+                          className="px-3 py-2 bg-[var(--btn-primary-bg)] hover:bg-[var(--btn-primary-hover)] text-[var(--btn-primary-text)] rounded-lg text-[10px] font-bold uppercase tracking-wider transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                        >
+                          {activeIdentityShapeGuard.status === 'confirmed' ? '形体守卫已确认' : '确认形体守卫'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {isEditingIdentityShapeGuard ? (
+                    <div className="mt-4 space-y-3">
+                      <label className="block">
+                        <span className="text-[10px] font-bold text-[var(--accent-text)]">摘要</span>
+                        <textarea
+                          value={identityShapeGuardEditForm.summary}
+                          onChange={(event) => setIdentityShapeGuardEditForm((prev) => ({ ...prev, summary: event.target.value }))}
+                          rows={2}
+                          className="mt-1 w-full rounded border border-[var(--border-secondary)] bg-[var(--bg-base)] px-3 py-2 text-[11px] leading-relaxed text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)] resize-y"
+                        />
+                      </label>
+                      <div className="grid gap-3 md:grid-cols-2">
+                        <label className="block">
+                          <span className="text-[10px] font-bold text-[var(--accent-text)]">必须保持（每行一条）</span>
+                          <textarea
+                            value={identityShapeGuardEditForm.mustPreserveText}
+                            onChange={(event) => setIdentityShapeGuardEditForm((prev) => ({ ...prev, mustPreserveText: event.target.value }))}
+                            rows={6}
+                            className="mt-1 w-full rounded border border-[var(--border-secondary)] bg-[var(--bg-base)] px-3 py-2 text-[11px] leading-relaxed text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)] resize-y"
+                          />
+                        </label>
+                        <label className="block">
+                          <span className="text-[10px] font-bold text-[var(--warning-text)]">必须避免（每行一条）</span>
+                          <textarea
+                            value={identityShapeGuardEditForm.mustAvoidText}
+                            onChange={(event) => setIdentityShapeGuardEditForm((prev) => ({ ...prev, mustAvoidText: event.target.value }))}
+                            rows={6}
+                            className="mt-1 w-full rounded border border-[var(--border-secondary)] bg-[var(--bg-base)] px-3 py-2 text-[11px] leading-relaxed text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)] resize-y"
+                          />
+                        </label>
+                      </div>
+                      <div className="flex justify-end gap-2">
+                        <button
+                          onClick={cancelIdentityShapeGuardEdit}
+                          className="px-3 py-2 bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] border border-[var(--border-primary)] rounded-lg text-[10px] font-bold uppercase tracking-wider transition-colors"
+                        >
+                          取消编辑
+                        </button>
+                        <button
+                          onClick={saveIdentityShapeGuardEdit}
+                          disabled={!identityShapeGuardEditForm.summary.trim()}
+                          className="px-3 py-2 bg-[var(--btn-primary-bg)] hover:bg-[var(--btn-primary-hover)] text-[var(--btn-primary-text)] rounded-lg text-[10px] font-bold uppercase tracking-wider transition-colors disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5"
+                        >
+                          <Save className="w-3.5 h-3.5" />
+                          保存编辑
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div>
+                      {activeIdentityShapeGuard.mustPreserve.length > 0 && (
+                        <div className="mt-3">
+                          <p className="text-[10px] font-bold text-[var(--accent-text)]">必须保持</p>
+                          <ul className="mt-1 grid gap-1 md:grid-cols-2">
+                            {activeIdentityShapeGuard.mustPreserve.slice(0, 6).map((item) => (
+                              <li key={item} className="text-[10px] leading-relaxed text-[var(--text-secondary)]">
+                                {item}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                      {activeIdentityShapeGuard.mustAvoid.length > 0 && (
+                        <div className="mt-3">
+                          <p className="text-[10px] font-bold text-[var(--warning-text)]">必须避免</p>
+                          <ul className="mt-1 grid gap-1 md:grid-cols-2">
+                            {activeIdentityShapeGuard.mustAvoid.slice(0, 6).map((item) => (
+                              <li key={item} className="text-[10px] leading-relaxed text-[var(--text-secondary)]">
+                                {item}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                      {activeIdentityShapeGuard.derivedFromAssetIds.length > 0 && (
+                        <p className="mt-3 text-[10px] leading-relaxed text-[var(--text-tertiary)]">
+                          来源资产：{activeIdentityShapeGuard.derivedFromAssetIds.slice(0, 3).join('；')}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ) : reviewStatus === 'approved' ? (
+                <div className="rounded-lg border border-[var(--warning-border)] bg-[var(--warning-bg)] p-4">
+                  <p className="text-xs font-bold text-[var(--warning-text)]">形体守卫未生成</p>
+                  <p className="mt-1 text-[11px] text-[var(--text-tertiary)]">
+                    请重新点击「通过」以从当前角色定妆提炼形体守卫。
+                  </p>
+                </div>
+              ) : null}
 
               {/* 视角描述列表 */}
               <div>

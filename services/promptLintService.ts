@@ -1,4 +1,4 @@
-import { AspectRatio, VideoDuration } from '../types';
+import type { AspectRatio, VideoDuration } from '../types.ts';
 
 export type PromptLintSeverity = 'error' | 'warning' | 'info';
 
@@ -29,8 +29,10 @@ export interface KeyframePreflightInput {
 
 export interface VideoPreflightInput {
   prompt: string;
+  inputMode?: 'keyframes' | 'storyboard-grid';
   hasStartFrame: boolean;
   hasEndFrame: boolean;
+  referenceImageCount?: number;
   modelId: string;
   supportsEndFrame: boolean;
   aspectRatio: AspectRatio;
@@ -197,7 +199,16 @@ export const runVideoPreflight = (input: VideoPreflightInput): PromptLintResult 
   const promptLint = lintPromptText(input.prompt, { minLength: 20, maxLength: 2600 });
   const issues: PromptLintIssue[] = [...promptLint.issues];
 
-  if (!input.hasStartFrame) {
+  if (input.inputMode === 'storyboard-grid') {
+    if ((input.referenceImageCount || 0) === 0) {
+      issues.push({
+        code: 'missing-storyboard-grid-references',
+        severity: 'error',
+        message: 'Missing storyboard grid reference images.',
+        suggestion: 'Approve a generated storyboard grid before video generation.',
+      });
+    }
+  } else if (!input.hasStartFrame) {
     issues.push({
       code: 'missing-start-frame',
       severity: 'error',
@@ -254,4 +265,3 @@ const buildLintResult = (issues: PromptLintIssue[]): PromptLintResult => {
     canProceed: errorCount === 0,
   };
 };
-

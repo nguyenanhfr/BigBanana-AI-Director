@@ -1,9 +1,9 @@
-import { VISUAL_STYLE_PROMPTS as AI_VISUAL_STYLE_PROMPTS } from '../../services/ai/promptConstants';
-import type { StoryboardGridLayoutMeta, StoryboardGridPanelCount } from '../../types';
+import { VISUAL_STYLE_PROMPTS as AI_VISUAL_STYLE_PROMPTS } from '../../services/ai/promptConstants.ts';
+import type { StoryboardGridLayoutMeta, StoryboardGridPanelCount } from '../../types.ts';
 import {
   NINE_GRID_SPLIT_PROMPT as SHARED_NINE_GRID_SPLIT_PROMPT,
   NINE_GRID_IMAGE_PROMPT_TEMPLATE as SHARED_NINE_GRID_IMAGE_PROMPT_TEMPLATE,
-} from '../../services/ai/storyboardPromptTemplates';
+} from '../../services/ai/storyboardPromptTemplates.ts';
 
 // UI样式常量
 export const STYLES = {
@@ -114,7 +114,7 @@ Voiceover in {language} is allowed, but no subtitles or any on-screen text.`
 
 // 默认配置
 export const DEFAULTS = {
-  videoModel: 'sora-2' as const,
+  videoModel: 'xima-doubao-seedance-2-0-260128' as const,
   batchGenerateDelay: 3000, // 批量生成延迟（毫秒）
 };
 

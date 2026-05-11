@@ -12,20 +12,20 @@ import { BrowserRouter } from 'react-router-dom';
 import App from './App';
 import { AlertProvider } from './components/GlobalAlert';
 import { ThemeProvider } from './contexts/ThemeContext';
-import { OFFICIAL_WEBSITE_URL, CREATIVE_HOME_URL, APP_VERSION, COMPANY_NAME } from './constants/links';
+import { APP_NAME, COPYRIGHT_TEXT, OFFICIAL_WEBSITE_URL } from './constants/brand.ts';
+import { APP_VERSION } from './constants/links';
 
 console.log(
-  `%c BigBanana AI Director v${APP_VERSION} %c\n` +
+  `%c ${APP_NAME} v${APP_VERSION} %c\n` +
   `%c━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━%c\n` +
   `  🎬 AI 漫剧生成平台\n` +
-  `  🏠 官网: ${OFFICIAL_WEBSITE_URL}\n` +
-  `  🎨 创作主页: ${CREATIVE_HOME_URL}\n` +
-  `  © ${new Date().getFullYear()} ${COMPANY_NAME}\n` +
+  `  🏠 默认平台: ${OFFICIAL_WEBSITE_URL}\n` +
+  `  ${COPYRIGHT_TEXT}\n` +
   `%c━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━%c`,
-  'background: #818cf8; color: #fff; font-size: 14px; font-weight: bold; padding: 4px 12px; border-radius: 4px;',
+  'background: #0f766e; color: #fff; font-size: 14px; font-weight: bold; padding: 4px 12px; border-radius: 4px;',
   '',
-  'color: #818cf8;', '',
-  'color: #818cf8;', ''
+  'color: #0f766e;', '',
+  'color: #0f766e;', ''
 );
 
 const rootElement = document.getElementById('root');

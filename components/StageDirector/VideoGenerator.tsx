@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Video, Loader2, Edit2 } from 'lucide-react';
+import { Video, Loader2, Edit2, ShieldAlert } from 'lucide-react';
 import { Shot, AspectRatio, VideoDuration } from '../../types';
 import { VideoSettingsPanel } from '../AspectRatioSelector';
 import { resolveVideoModelRouting } from './utils';
@@ -12,13 +12,51 @@ import {
 } from '../../services/modelRegistry';
 import { VideoModelDefinition } from '../../types/model';
 import { useResolvedVideoUrl } from '../../hooks/useResolvedVideoUrl';
+import {
+  getShowGenerationAuditHints,
+  subscribeToUserPreferences,
+} from '../../services/userPreferencesService';
+
+type VideoIdentityAnchorStatus = 'sent-reviewed-frame' | 'prompt-only' | 'missing';
+
+const isLegacyMissingActionRisk = (text: string): boolean =>
+  /Missing approved action assets for video/i.test(text);
+
+const isLegacyPromptOnlyAuditRisk = (text: string): boolean =>
+  /official[- ]pack[- ]prompt[- ]only/i.test(text) ||
+  /identity=prompt-only/i.test(text);
+
+const filterVideoPolicyRiskNotes = (riskNotes: string[] = []): string[] => {
+  const seen = new Set<string>();
+  return riskNotes.filter((riskNote) => {
+    const normalized = String(riskNote || '').trim();
+    if (!normalized) return false;
+    if (isLegacyMissingActionRisk(normalized)) return false;
+    if (isLegacyPromptOnlyAuditRisk(normalized)) return false;
+    if (seen.has(normalized)) return false;
+    seen.add(normalized);
+    return true;
+  });
+};
+
+const normalizeVideoPolicyBlockedReason = (blockedReason?: string): string | undefined => {
+  const normalized = String(blockedReason || '').trim();
+  if (!normalized) return undefined;
+  if (/Official casting video path is prompt-only\/repair guidance/i.test(normalized)) {
+    return '身份锚点仅为 prompt 约束；请使用已验收九格/首帧重新生成或人工复核。';
+  }
+  if (isLegacyMissingActionRisk(normalized)) return undefined;
+  return normalized;
+};
 
 interface VideoGeneratorProps {
   shot: Shot;
   hasStartFrame: boolean;
   hasEndFrame: boolean;
-  onGenerate: (aspectRatio: AspectRatio, duration: VideoDuration, modelId: string) => void;
+  canRepairWithCasting?: boolean;
+  onGenerate: (aspectRatio: AspectRatio, duration: VideoDuration, modelId: string) => void | Promise<void>;
   onEditPrompt: () => void;
+  onOpenAudit?: (aspectRatio: AspectRatio, duration: VideoDuration, modelId: string) => void | Promise<void>;
   onModelChange?: (modelId: string) => void;
 }
 
@@ -26,21 +64,28 @@ const VideoGenerator: React.FC<VideoGeneratorProps> = ({
   shot,
   hasStartFrame,
   hasEndFrame,
+  canRepairWithCasting = false,
   onGenerate,
   onEditPrompt,
+  onOpenAudit,
   onModelChange,
 }) => {
+  const formalVeoFastModelId = 'veo-3.1-fast-generate-001';
   const normalizeModelId = (modelId?: string) => {
     if (!modelId) return modelId;
     const normalized = modelId.toLowerCase();
-    if (normalized === 'veo_3_1-fast-4k') return 'veo_3_1-fast';
+    if (normalized.startsWith('veo-3.')) return modelId;
+    if (normalized === 'veo_3_1-fast-4k') return formalVeoFastModelId;
     if (
       normalized === 'veo' ||
+      normalized === 'veo-3.1' ||
       normalized === 'veo-r2v' ||
       normalized === 'veo_3_1' ||
+      normalized === 'veo_3_1-fast' ||
+      normalized.startsWith('veo_3_1_') ||
       normalized.startsWith('veo_3_0_r2v')
     ) {
-      return 'veo_3_1-fast';
+      return formalVeoFastModelId;
     }
     return modelId;
   };
@@ -52,15 +97,18 @@ const VideoGenerator: React.FC<VideoGeneratorProps> = ({
 
   const videoModels = getVideoModels().filter((m) => m.isEnabled);
   const defaultModel = getActiveVideoModel();
+  const fallbackVideoModelId = 'xima-doubao-seedance-2-0-260128';
 
   const [selectedModelId, setSelectedModelId] = useState<string>(
-    normalizeModelId(shot.videoModel) || defaultModel?.id || videoModels[0]?.id || 'sora-2'
+    normalizeModelId(shot.videoModel) || defaultModel?.id || videoModels[0]?.id || fallbackVideoModelId
   );
   const [veoFastQuality, setVeoFastQuality] = useState<'standard' | '4k'>(
     resolveVeoFastQuality(shot.videoModel)
   );
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>(() => getDefaultAspectRatio());
   const [duration, setDuration] = useState<VideoDuration>(() => getDefaultVideoDuration());
+  const [isSubmittingGenerate, setIsSubmittingGenerate] = useState(false);
+  const [showGenerationAuditHints, setShowGenerationAuditHintsState] = useState(getShowGenerationAuditHints());
 
   const selectedModel = videoModels.find((m) => m.id === selectedModelId) as VideoModelDefinition | undefined;
   const selectedProvider = selectedModel ? getProviderById(selectedModel.providerId) : undefined;
@@ -74,10 +122,10 @@ const VideoGenerator: React.FC<VideoGeneratorProps> = ({
   const effectiveModelId =
     selectedModelId === 'veo_3_1-fast'
       ? veoFastQuality === '4k'
-        ? 'veo_3_1-fast-4K'
-        : 'veo_3_1-fast'
+        ? formalVeoFastModelId
+        : formalVeoFastModelId
       : selectedModelId;
-  const modelRouting = resolveVideoModelRouting(effectiveModelId || selectedModelId || 'sora-2');
+  const modelRouting = resolveVideoModelRouting(effectiveModelId || selectedModelId || fallbackVideoModelId);
   const routingLabel =
     modelRouting.family === 'sora'
       ? 'Sora'
@@ -101,6 +149,53 @@ const VideoGenerator: React.FC<VideoGeneratorProps> = ({
   const isGenerating = shot.interval?.status === 'generating';
   const hasVideo = !!shot.interval?.videoUrl;
   const resolvedVideoSrc = useResolvedVideoUrl(shot.interval?.videoUrl);
+  const effectiveVideoInputMode: 'keyframes' | 'storyboard-grid' =
+    shot.videoInputMode || (
+      modelRouting.family === 'sora' || modelRouting.family === 'doubao-task'
+        ? 'storyboard-grid'
+        : 'keyframes'
+    );
+  const startKeyframe = shot.keyframes?.find((keyframe) => keyframe.type === 'start');
+  const roleToStoryboardAcceptanceStatus = shot.nineGrid?.roleToStoryboardAcceptance?.status;
+  const hasApprovedStoryboardGridAnchor =
+    effectiveVideoInputMode === 'storyboard-grid' &&
+    !!shot.nineGrid?.imageUrl &&
+    shot.nineGrid.contractPolicy?.reviewStatus === 'approved';
+  const hasReviewedStartFrameAnchor =
+    !!startKeyframe?.imageUrl &&
+    startKeyframe.contractPolicy?.reviewStatus === 'approved' &&
+    effectiveVideoInputMode !== 'storyboard-grid';
+  const videoIdentityAnchorStatus: VideoIdentityAnchorStatus =
+    hasApprovedStoryboardGridAnchor || hasReviewedStartFrameAnchor
+      ? 'sent-reviewed-frame'
+      : canRepairWithCasting
+        ? 'prompt-only'
+        : 'missing';
+  const identityAnchorCopy: Record<VideoIdentityAnchorStatus, { label: string; body: string }> = {
+    'sent-reviewed-frame': {
+      label: effectiveVideoInputMode === 'storyboard-grid'
+        ? '身份锚点：九宫参考已启用'
+        : '身份锚点：已验收视觉帧',
+      body: effectiveVideoInputMode === 'storyboard-grid'
+        ? '将使用已验收的 9 张分镜参考生成连续视频。生成后仍需人工复核身份、动作和场景。'
+        : '将使用已验收视觉帧生成视频。生成后仍需人工复核身份、动作和场景。',
+    },
+    'prompt-only': {
+      label: '身份锚点：仅 prompt 约束',
+      body: '角色资产尚未作为可发送的视觉参考；请优先使用已验收九格或首帧后再判断保真。',
+    },
+    missing: {
+      label: '身份锚点：缺失',
+      body: '未检测到可发送的已验收九格或首帧；不能作为官方身份保真验收。',
+    },
+  };
+  const storyboardGridStatusText = hasApprovedStoryboardGridAnchor
+    ? roleToStoryboardAcceptanceStatus === 'rejected' || roleToStoryboardAcceptanceStatus === 'needs-review'
+      ? '九宫参考：已启用（人工已确认）'
+      : '九宫参考：已启用'
+    : effectiveVideoInputMode === 'storyboard-grid' && shot.nineGrid?.imageUrl && shot.nineGrid?.contractPolicy?.reviewStatus === 'approved'
+      ? '角色一致性：待复核或未通过'
+      : '九宫整图作为单张参考图';
 
   useEffect(() => {
     if (!selectedModel) return;
@@ -119,8 +214,18 @@ const VideoGenerator: React.FC<VideoGeneratorProps> = ({
     setVeoFastQuality(resolveVeoFastQuality(shot.videoModel));
   }, [shot.videoModel]);
 
-  const handleGenerate = () => {
-    onGenerate(aspectRatio, duration, effectiveModelId);
+  useEffect(() => subscribeToUserPreferences((preferences) => {
+    setShowGenerationAuditHintsState(preferences.showGenerationAuditHints);
+  }), []);
+
+  const handleGenerate = async () => {
+    if (!canGenerate || isVideoActionPending) return;
+    setIsSubmittingGenerate(true);
+    try {
+      await Promise.resolve(onGenerate(aspectRatio, duration, effectiveModelId));
+    } finally {
+      setIsSubmittingGenerate(false);
+    }
   };
 
   const handleVeoFastQualityChange = (quality: 'standard' | '4k') => {
@@ -131,7 +236,40 @@ const VideoGenerator: React.FC<VideoGeneratorProps> = ({
     }
   };
 
-  const canGenerate = hasStartFrame && !isMissingVolcengineApiKey;
+  const hasVideoVisualInput = effectiveVideoInputMode === 'storyboard-grid'
+    ? hasApprovedStoryboardGridAnchor
+    : hasStartFrame;
+  const canGenerate = hasVideoVisualInput && !isMissingVolcengineApiKey;
+  const auditWarningCount = [
+    hasEndFrame && !modelRouting.supportsEndFrame,
+  ].filter(Boolean).length;
+  const isVideoActionPending = isGenerating || isSubmittingGenerate;
+  const videoPolicy = shot.interval?.contractPolicy;
+  const videoPolicyLabel = shot.interval?.status === 'failed' || videoPolicy?.reviewStatus === 'rejected'
+    ? '生成失败'
+    : videoPolicy?.fallbackPolicy === 'experimental' || videoPolicy?.reviewStatus === 'experimental'
+    ? 'Experimental'
+    : videoPolicy?.reviewStatus === 'pending-review'
+      ? '待人工验收'
+      : null;
+  const visibleBlockedReason = normalizeVideoPolicyBlockedReason(videoPolicy?.blockedReason);
+  const visibleRiskNotes = filterVideoPolicyRiskNotes(videoPolicy?.riskNotes);
+  const videoStatusLabel = isGenerating
+    ? 'GENERATING'
+    : shot.interval?.status === 'failed'
+      ? 'FAILED'
+    : videoPolicyLabel === 'Experimental'
+      ? 'EXPERIMENTAL'
+      : videoPolicyLabel === '待人工验收'
+        ? '需人工验收'
+        : shot.interval?.status === 'completed'
+          ? 'READY'
+          : null;
+  const videoStatusClass = videoStatusLabel === 'READY'
+    ? 'text-[var(--success)]'
+    : videoStatusLabel === '需人工验收'
+      ? 'text-[var(--accent-text)]'
+      : 'text-[var(--warning-text)]';
 
   return (
     <div className="bg-[var(--bg-surface)] rounded-xl p-5 border border-[var(--border-primary)] space-y-4">
@@ -147,10 +285,46 @@ const VideoGenerator: React.FC<VideoGeneratorProps> = ({
             <Edit2 className="w-3 h-3" />
           </button>
         </h4>
-        {shot.interval?.status === 'completed' && (
-          <span className="text-[10px] text-[var(--success)] font-mono flex items-center gap-1">● READY</span>
+        {videoStatusLabel && (
+          <span className={`text-[10px] ${videoStatusClass} font-mono flex items-center gap-1`}>
+            ● {videoStatusLabel}
+          </span>
         )}
       </div>
+
+      {videoPolicyLabel && (
+        <div className="rounded-lg border border-[var(--border-secondary)] bg-[var(--bg-base)] px-3 py-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className={`text-[10px] font-bold uppercase tracking-wide ${
+              videoPolicyLabel === '生成失败'
+                ? 'text-[var(--error-text)]'
+                : videoPolicyLabel === 'Experimental'
+                  ? 'text-[var(--warning-text)]'
+                  : 'text-[var(--accent-text)]'
+            }`}>
+              {videoPolicyLabel}
+            </span>
+            <span className="text-[9px] text-[var(--text-tertiary)]">
+              {videoPolicyLabel === '生成失败' ? '查看失败原因' : '需人工验收'}
+            </span>
+          </div>
+          {videoPolicyLabel === 'Experimental' && (
+            <p className="mt-1 text-[9px] text-[var(--warning-text)] leading-snug">
+              可能重绘角色，不能作为官方保真通过。
+            </p>
+          )}
+          {visibleBlockedReason && (
+            <p className="mt-1 text-[9px] text-[var(--text-muted)] leading-snug">
+              {visibleBlockedReason}
+            </p>
+          )}
+          {visibleRiskNotes.map((riskNote) => (
+            <p key={riskNote} className="mt-1 text-[9px] text-[var(--warning-text)] leading-snug">
+              {riskNote}
+            </p>
+          ))}
+        </div>
+      )}
 
       <div className="space-y-2">
         <label className="text-[10px] font-bold text-[var(--text-tertiary)] uppercase tracking-widest block">
@@ -164,8 +338,8 @@ const VideoGenerator: React.FC<VideoGeneratorProps> = ({
             const resolvedModelId =
               newModelId === 'veo_3_1-fast'
                 ? veoFastQuality === '4k'
-                  ? 'veo_3_1-fast-4K'
-                  : 'veo_3_1-fast'
+                  ? formalVeoFastModelId
+                  : formalVeoFastModelId
                 : newModelId;
             onModelChange?.(resolvedModelId);
           }}
@@ -196,7 +370,7 @@ const VideoGenerator: React.FC<VideoGeneratorProps> = ({
           <div className="rounded-lg border border-[var(--error-border)] bg-[var(--error-bg)] px-3 py-2">
             <p className="text-[10px] text-[var(--error-text)] font-bold">当前模型需要火山引擎专用 API Key</p>
             <p className="text-[9px] text-[var(--error-text)]/90 mt-1">
-              未检测到该模型或 Volcengine 提供商的 Key。此模型不会使用 AntSK 全局 Key，请先到模型配置里设置后再生成。
+              未检测到该模型或 Volcengine 提供商的 Key。此模型不会使用当前站点的全局 Key，请先到模型配置里设置后再生成。
             </p>
           </div>
         )}
@@ -290,6 +464,22 @@ const VideoGenerator: React.FC<VideoGeneratorProps> = ({
         />
       </div>
 
+      {canRepairWithCasting && (
+        <div className="rounded-lg border border-[var(--accent-border)] bg-[var(--accent-bg)] px-3 py-2">
+          <p className="text-[10px] text-[var(--accent-text)] font-bold">
+            {identityAnchorCopy[videoIdentityAnchorStatus].label}
+          </p>
+          <p className="text-[9px] text-[var(--accent-text)]/90 mt-1">
+            {identityAnchorCopy[videoIdentityAnchorStatus].body}
+          </p>
+          {effectiveVideoInputMode === 'storyboard-grid' && (
+            <p className="text-[9px] text-[var(--accent-text)]/80 mt-1">
+              {storyboardGridStatusText}
+            </p>
+          )}
+        </div>
+      )}
+
       {hasVideo ? (
         <div className="w-full aspect-video bg-[var(--bg-base)] rounded-lg overflow-hidden border border-[var(--border-secondary)] relative shadow-lg">
           <video src={resolvedVideoSrc} controls className="w-full h-full" />
@@ -300,31 +490,62 @@ const VideoGenerator: React.FC<VideoGeneratorProps> = ({
         </div>
       )}
 
-      <button
-        onClick={handleGenerate}
-        disabled={!canGenerate || isGenerating}
-        className={`w-full py-3 rounded-lg font-bold text-xs uppercase tracking-widest flex items-center justify-center gap-2 transition-all ${
-          hasVideo
-            ? 'bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:bg-[var(--border-secondary)]'
-            : 'bg-[var(--accent)] text-[var(--text-primary)] hover:bg-[var(--accent-hover)] shadow-lg shadow-[var(--accent-shadow)]'
-        } ${!canGenerate ? 'opacity-50 cursor-not-allowed' : ''}`}
-      >
-        {isGenerating ? (
-          <>
-            <Loader2 className="w-4 h-4 animate-spin" />
-            {`生成视频中 (${aspectRatio}, ${modelType === 'sora' ? `${duration}秒` : selectedModel?.name})...`}
-          </>
-        ) : (
-          <>{hasVideo ? '重新生成视频' : '开始生成视频'}</>
+      {showGenerationAuditHints && auditWarningCount > 0 && (
+        <div className="rounded-lg border px-3 py-2 border-[var(--warning-border)] bg-[var(--warning-bg)] text-[var(--warning-text)]">
+          <p className="text-[10px] font-bold">
+            生成前检查：{auditWarningCount} 个提醒项
+          </p>
+          <p className="mt-1 text-[9px] leading-snug">
+            可继续生成，但产物需人工复核。
+          </p>
+        </div>
+      )}
+
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2">
+        <button
+          type="button"
+          onClick={handleGenerate}
+          disabled={!canGenerate || isVideoActionPending}
+          aria-busy={isVideoActionPending}
+          title={hasVideo ? '重新生成并替换当前视频' : '开始生成视频'}
+          className={`w-full py-3 rounded-lg font-bold text-xs uppercase tracking-widest flex items-center justify-center gap-2 transition-all bg-[var(--accent)] text-[var(--text-primary)] hover:bg-[var(--accent-hover)] shadow-lg shadow-[var(--accent-shadow)] ${
+            !canGenerate || isVideoActionPending ? 'opacity-50 cursor-not-allowed shadow-none' : 'cursor-pointer'
+          }`}
+        >
+          {isGenerating || isSubmittingGenerate ? (
+            <>
+              <Loader2 className="w-4 h-4 animate-spin" />
+              {isGenerating
+                ? `生成视频中 (${aspectRatio}, ${modelType === 'sora' ? `${duration}秒` : selectedModel?.name})...`
+                : '准备生成中...'}
+            </>
+          ) : (
+            <>{hasVideo ? '重新生成视频' : '开始生成视频'}</>
+          )}
+        </button>
+        {showGenerationAuditHints && (
+          <button
+            type="button"
+            onClick={() => onOpenAudit?.(aspectRatio, duration, effectiveModelId)}
+            disabled={!onOpenAudit}
+            className="px-3 rounded-lg border border-[var(--border-secondary)] bg-[var(--bg-base)] text-[var(--text-secondary)] hover:text-[var(--accent-text)] hover:border-[var(--accent-border)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center"
+            title="查看本次视频生成前检查"
+          >
+            <ShieldAlert className="w-4 h-4" />
+          </button>
         )}
-      </button>
+      </div>
+
       {isMissingVolcengineApiKey && (
         <div className="text-[9px] text-[var(--error-text)] text-center font-mono">
           * 请选择并配置火山引擎 API Key（模型 Key 或 Volcengine 提供商 Key）
         </div>
       )}
-
-      {!hasEndFrame && (
+      {effectiveVideoInputMode === 'storyboard-grid' && hasApprovedStoryboardGridAnchor ? (
+        <div className="text-[9px] text-[var(--text-tertiary)] text-center font-mono">
+          * 九宫模式已启用，将使用 9 张分镜参考，不需要首帧或结束帧。
+        </div>
+      ) : !hasEndFrame && (
         <div className="text-[9px] text-[var(--text-tertiary)] text-center font-mono">
           * 未检测到结束帧，将使用单图生成模式 (Image-to-Video)
         </div>

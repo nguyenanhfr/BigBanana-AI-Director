@@ -1,5 +1,7 @@
 openai 创建视频，带图片
 
+> 当前文档按 `Xima` 默认平台示例展示。若你切到其他兼容 `new-api` 站点，请替换为对应 endpoint。
+
 var myHeaders = new Headers();
 myHeaders.append("Authorization", "Bearer <token>");
 
@@ -17,7 +19,7 @@ var requestOptions = {
    redirect: 'follow'
 };
 
-fetch("https://api.antsk.cn/v1/videos", requestOptions)
+fetch("https://rebuild.xima.ai/v1/videos", requestOptions)
    .then(response => response.text())
    .then(result => console.log(result))
    .catch(error => console.log('error', error));
@@ -36,7 +38,7 @@ var requestOptions = {
    redirect: 'follow'
 };
 
-fetch("https://api.antsk.cn/v1/videos/sora-2:task_01k81e7r1mf0qtvp3ett3mr4jm", requestOptions)
+fetch("https://rebuild.xima.ai/v1/videos/sora-2:task_01k81e7r1mf0qtvp3ett3mr4jm", requestOptions)
    .then(response => response.text())
    .then(result => console.log(result))
    .catch(error => console.log('error', error));
@@ -55,7 +57,7 @@ var requestOptions = {
    redirect: 'follow'
 };
 
-fetch("https://api.antsk.cn/v1/videos/video_099c5197-abfd-4e16-88ff-1e162f2a5c77/content", requestOptions)
+fetch("https://rebuild.xima.ai/v1/videos/video_099c5197-abfd-4e16-88ff-1e162f2a5c77/content", requestOptions)
    .then(response => response.text())
    .then(result => console.log(result))
    .catch(error => console.log('error', error));

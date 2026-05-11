@@ -15,6 +15,7 @@ import {
   logScriptProgress,
   parseHttpError,
   parseJsonWithRecovery,
+  imageReferenceToFile,
 } from './apiCore';
 import {
   getStylePrompt,
@@ -28,10 +29,15 @@ import {
   resolveOpenAiImageEndpoint,
   mapAspectRatioToOpenAiImageSize,
 } from '../imageModelUtils';
+import { buildModelRequestUrl, getCurrentAppOrigin } from '../modelRequestUrl';
+import { CHARACTER_OFFICIAL_PACK_NEGATIVE_PROMPT } from '../characterCastingPackGenerationService';
 
 // ============================================
 // 美术指导文档生成
 // ============================================
+
+const ART_DIRECTION_TIMEOUT_MS = 45000;
+const ART_DIRECTION_RETRY_ATTEMPTS = 1;
 
 /**
  * 生成全局美术指导文档（Art Direction Brief）
@@ -45,7 +51,7 @@ export const generateArtDirection = async (
   scenes: { location: string; time: string; atmosphere: string }[],
   visualStyle: string,
   language: string = '中文',
-  model: string = 'gpt-5.2',
+  model: string = 'gpt-5.4',
   abortSignal?: AbortSignal
 ): Promise<ArtDirection> => {
   console.log('🎨 generateArtDirection 调用 - 生成全局美术指导文档');
@@ -101,12 +107,23 @@ Output ONLY valid JSON with this exact structure:
   "consistencyAnchors": "A single comprehensive paragraph (80-120 words) that serves as the MASTER STYLE REFERENCE. This paragraph will be prepended to every character and scene prompt to anchor the visual style. It should describe: the overall rendering quality, the specific art style fingerprint, color grading approach, lighting philosophy, and the emotional tone of the visuals. Write it as direct instructions to an image generation AI."
 }`;
 
+  const requestController = new AbortController();
+  const handleExternalAbort = () => requestController.abort();
+  if (abortSignal) {
+    if (abortSignal.aborted) {
+      requestController.abort();
+    } else {
+      abortSignal.addEventListener('abort', handleExternalAbort);
+    }
+  }
+  const timeoutId = setTimeout(() => requestController.abort(), ART_DIRECTION_TIMEOUT_MS);
+
   try {
     const responseText = await retryOperation(
-      () => chatCompletion(prompt, model, 0.4, 4096, 'json_object', 600000, abortSignal),
-      3,
+      () => chatCompletion(prompt, model, 0.4, 4096, 'json_object', ART_DIRECTION_TIMEOUT_MS, requestController.signal),
+      ART_DIRECTION_RETRY_ATTEMPTS,
       2000,
-      abortSignal
+      requestController.signal
     );
     const parsed = parseJsonWithRecovery<any>(responseText, {});
 
@@ -135,8 +152,9 @@ Output ONLY valid JSON with this exact structure:
     logScriptProgress('全局美术指导文档生成完成');
     return artDirection;
   } catch (error: any) {
+    const timedOut = requestController.signal.aborted && !abortSignal?.aborted;
     console.error('❌ 全局美术指导文档生成失败:', error);
-    logScriptProgress('美术指导文档生成失败，将使用默认风格');
+    logScriptProgress(timedOut ? '美术指导文档生成超时，将使用默认风格继续。' : '美术指导文档生成失败，将使用默认风格');
     return {
       colorPalette: { primary: '', secondary: '', accent: '', skinTones: '', saturation: '', temperature: '' },
       characterDesignRules: { proportions: '', eyeStyle: '', lineWeight: '', detailLevel: '' },
@@ -145,6 +163,11 @@ Output ONLY valid JSON with this exact structure:
       moodKeywords: [],
       consistencyAnchors: stylePrompt,
     };
+  } finally {
+    clearTimeout(timeoutId);
+    if (abortSignal) {
+      abortSignal.removeEventListener('abort', handleExternalAbort);
+    }
   }
 };
 
@@ -161,7 +184,7 @@ export const generateAllCharacterPrompts = async (
   genre: string,
   visualStyle: string,
   language: string = '中文',
-  model: string = 'gpt-5.2',
+  model: string = 'gpt-5.4',
   abortSignal?: AbortSignal
 ): Promise<{ visualPrompt: string; negativePrompt: string }[]> => {
   console.log(`🎭 generateAllCharacterPrompts 调用 - 批量生成 ${characters.length} 个角色的视觉提示词`);
@@ -294,7 +317,7 @@ export const generateVisualPrompts = async (
   type: 'character' | 'scene' | 'prop',
   data: Character | Scene | Prop,
   genre: string,
-  model: string = 'gpt-5.2',
+  model: string = 'gpt-5.4',
   visualStyle: string = 'live-action',
   language: string = '中文',
   artDirection?: ArtDirection,
@@ -438,7 +461,17 @@ Output ONLY the visual prompt text, no explanations.`;
  * 生成图像
  * 使用图像生成API，支持参考图像确保角色和场景一致性
  */
-type ReferencePackType = 'shot' | 'character' | 'scene' | 'prop' | 'shape';
+type ReferencePackType =
+  | 'shot'
+  | 'character'
+  | 'scene'
+  | 'prop'
+  | 'shape'
+  | 'character-pack-generation'
+  | 'character-lock'
+  | 'character-repair'
+  | 'character-pack-lock'
+  | 'character-pack-repair';
 type ImageModelRoutingFamily = 'nano-banana' | 'generic';
 
 const resolveImageModelRoutingFamily = (model: any): ImageModelRoutingFamily => {
@@ -480,6 +513,26 @@ const buildImageRoutingPrefix = (
     return `MODEL ROUTING: Nano Banana Pro - character reference mode.
 - Treat provided references as the primary identity anchor.
 - Keep face, hair, outfit materials, and body proportions consistent across outputs.`;
+  }
+
+  if (context.referencePackType === 'character-pack-generation') {
+    return `MODEL ROUTING: Nano Banana Pro - official character pack generation mode.
+- Reformat or complete the uploaded character reference into a 3x3 turnaround sheet.
+- Do not redesign, restyle, normalize, or convert the character into a different body type.
+- Preserve the exact nonstandard proportions and all visible identity marks from the uploaded source image.`;
+  }
+
+  if (context.referencePackType === 'character-pack-lock' || context.referencePackType === 'character-lock') {
+    return `MODEL ROUTING: Nano Banana Pro - official character pack lock mode.
+- Treat provided references as the canonical character standard.
+- Keep face identity, body shape, limb count, outfit structure, materials, rendering style, facial markings, and signature accessories nearly unchanged.
+- Do not invent new tails, wings, horns, ears, limbs, clothing, props, markings, or accessories that are not visible in the official reference.`;
+  }
+
+  if (context.referencePackType === 'character-pack-repair' || context.referencePackType === 'character-repair') {
+    return `MODEL ROUTING: Nano Banana Pro - character pack repair mode.
+- Preserve current shot composition and action intent.
+- Use canonical character references to strongly pull back face identity, outfit materials, and rendering style.`;
   }
 
   if (context.referencePackType === 'scene') {
@@ -532,6 +585,7 @@ const MAX_REFERENCE_IMAGES_PER_REQUEST = 5;
 const OPENAI_IMAGE_QUALITY = 'medium';
 const OPENAI_IMAGE_OUTPUT_FORMAT = 'png';
 const OPENAI_IMAGE_OUTPUT_COMPRESSION = 100;
+const IMAGE_REQUEST_TIMEOUT_MS = 240000;
 
 const normalizeReferenceImageValue = (input?: string): string => String(input || '').trim();
 
@@ -776,26 +830,138 @@ const compactPromptToMaxChars = (
   };
 };
 
+const STORYBOARD_GRID_POSITION_FALLBACKS = [
+  'Top-Left',
+  'Top-Center',
+  'Top-Right',
+  'Middle-Left',
+  'Center',
+  'Middle-Right',
+  'Bottom-Left',
+  'Bottom-Center',
+  'Bottom-Right',
+];
+
+const extractStoryboardGridLayoutInfo = (
+  prompt: string
+): { layoutInstruction: string; panelCount: number | undefined } => {
+  const layoutMatch = prompt.match(/exactly\s+(\d+)\s+rows\s+x\s+(\d+)\s+columns/i);
+  const panelCountMatch = prompt.match(/exactly\s+(\d+)\s+panels?\s+total/i) ||
+    prompt.match(/\((\d+)\s+equal\s+panels/i);
+  const panelCount = panelCountMatch ? Number(panelCountMatch[1]) : undefined;
+  if (layoutMatch) {
+    const rows = Number(layoutMatch[1]);
+    const cols = Number(layoutMatch[2]);
+    const inferredCount = Number.isFinite(panelCount) ? panelCount : rows * cols;
+    return {
+      layoutInstruction: `${rows} rows x ${cols} columns (${inferredCount} equal cells)`,
+      panelCount: inferredCount,
+    };
+  }
+
+  return {
+    layoutInstruction: panelCount ? `the requested grid with ${panelCount} equal cells` : 'the requested storyboard grid',
+    panelCount,
+  };
+};
+
+const getStoryboardGridStartIndex = (prompt: string): number => {
+  const candidates = [
+    prompt.search(/Create\s+ONE\s+cinematic(?:\s+unlabeled)?\s+storyboard/i),
+    prompt.search(/Create\s+one\s+cinematic(?:\s+unlabeled)?\s+storyboard/i),
+    prompt.search(/UNLABELED STORYBOARD GRID/i),
+    prompt.search(/Fixed layout:/i),
+  ].filter((index) => index >= 0);
+  return candidates.length ? Math.min(...candidates) : -1;
+};
+
+const extractStoryboardGridIdentitySummary = (prompt: string): string => {
+  const gridStart = getStoryboardGridStartIndex(prompt);
+  const preGrid = gridStart >= 0 ? prompt.slice(0, gridStart) : prompt;
+  return compactTextByWordsAndChars(preGrid, 120, 720);
+};
+
+const extractStoryboardGridPanelInstructions = (prompt: string): string[] => {
+  const lines = prompt.split('\n');
+  const output: string[] = [];
+
+  for (const line of lines) {
+    const oldPanelMatch = line.match(/^Panel\s+(\d+)\s+\(([^)]+)\):\s*(?:\[([^\]]+)\]\s*-\s*)?(.+)$/i);
+    if (oldPanelMatch) {
+      const index = Number(oldPanelMatch[1]);
+      const position = oldPanelMatch[2] || STORYBOARD_GRID_POSITION_FALLBACKS[index - 1] || `Cell ${index}`;
+      const shotCamera = oldPanelMatch[3] ? `${oldPanelMatch[3]} - ` : '';
+      const description = compactTextByWordsAndChars(`${shotCamera}${oldPanelMatch[4]}`, 24, 160);
+      output.push(`- ${position} cell, unlabeled: ${description}`);
+      continue;
+    }
+
+    const unlabeledCellMatch = line.match(/^Unlabeled\s+(.+?)\s+cell:\s*(?:\[([^\]]+)\]\s*-\s*)?(.+)$/i);
+    if (unlabeledCellMatch) {
+      const position = unlabeledCellMatch[1];
+      const shotCamera = unlabeledCellMatch[2] ? `${unlabeledCellMatch[2]} - ` : '';
+      const description = compactTextByWordsAndChars(`${shotCamera}${unlabeledCellMatch[3]}`, 24, 160);
+      output.push(`- ${position} cell, unlabeled: ${description}`);
+    }
+  }
+
+  if (output.length > 0) return output;
+
+  const panelStart = prompt.search(/Panels\s*\(left-to-right,\s*top-to-bottom\):/i);
+  const constraintsStart = prompt.search(/\nConstraints:/i);
+  if (panelStart >= 0 && constraintsStart > panelStart) {
+    return [
+      compactTextByWordsAndChars(prompt.slice(panelStart, constraintsStart), 180, 1200),
+    ];
+  }
+
+  return [];
+};
+
+const compactStoryboardGridRuleLines = (lines: string[]): string =>
+  lines
+    .map((line) => compactTextByWordsAndChars(line, 28, 180))
+    .filter(Boolean)
+    .join('\n');
+
+const buildStoryboardGridReferencePrompt = (input: {
+  normalizedUserPrompt: string;
+  referenceRoleLines: string[];
+  consistencyRules: string[];
+}): string => {
+  const layout = extractStoryboardGridLayoutInfo(input.normalizedUserPrompt);
+  const identitySummary = extractStoryboardGridIdentitySummary(input.normalizedUserPrompt);
+  const panelInstructions = extractStoryboardGridPanelInstructions(input.normalizedUserPrompt);
+  const panelActionBlock = panelInstructions.length
+    ? panelInstructions.join('\n')
+    : compactTextByWordsAndChars(input.normalizedUserPrompt, 180, 1200);
+
+  return normalizePromptWhitespace(`
+Task: Generate an UNLABELED STORYBOARD GRID image using provided references.
+
+NON-NEGOTIABLE OUTPUT RULES:
+- Output exactly ${layout.layoutInstruction}.
+- Render image content only: no panel labels, panel numbers, corner codes, titles, headers, banners, captions, subtitles, logos, watermarks, UI labels, letters, words, or numerals.
+- Every cell must be a complete cinematic keyframe with thin separators only.
+- ZERO readable text anywhere in the image. If any sign, document, book, screen, or poster appears, its text area must be blank or illegible.
+
+IDENTITY / CONTINUITY SUMMARY:
+${identitySummary}
+
+PANEL ACTIONS (instruction text only; do not draw labels or captions):
+${panelActionBlock}
+
+Reference roles:
+${compactStoryboardGridRuleLines(input.referenceRoleLines)}
+
+Consistency priorities:
+${compactStoryboardGridRuleLines(input.consistencyRules)}
+`);
+};
+
 const countEnglishWords = (text: string): number => {
   const matches = String(text || '').trim().match(/[A-Za-z0-9'-]+/g);
   return matches ? matches.length : 0;
-};
-
-const dataUrlToImageFile = (dataUrl: string, filename: string): File | null => {
-  const match = dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
-  if (!match) return null;
-
-  try {
-    const mimeType = match[1];
-    const binary = atob(match[2]);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i += 1) {
-      bytes[i] = binary.charCodeAt(i);
-    }
-    return new File([bytes], filename, { type: mimeType });
-  } catch {
-    return null;
-  }
 };
 
 const extractImageFromOpenAiResponse = (response: any): string | null => {
@@ -811,6 +977,28 @@ const extractImageFromOpenAiResponse = (response: any): string | null => {
   return null;
 };
 
+const fetchImageRequest = async (
+  input: RequestInfo | URL,
+  init: RequestInit = {}
+): Promise<Response> => {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), IMAGE_REQUEST_TIMEOUT_MS);
+
+  try {
+    return await fetch(input, {
+      ...init,
+      signal: init.signal || controller.signal,
+    });
+  } catch (error: any) {
+    if (error?.name === 'AbortError') {
+      throw new Error(`图片生成请求超时 (${Math.round(IMAGE_REQUEST_TIMEOUT_MS / 1000)} 秒)，请稍后重试。`);
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+};
+
 export const generateImage = async (
   prompt: string,
   referenceImages: string[] = [],
@@ -821,6 +1009,7 @@ export const generateImage = async (
   options?: {
     continuityReferenceImage?: string;
     referencePackType?: ReferencePackType;
+    outputMode?: 'single-image' | 'storyboard-grid';
   }
 ): Promise<string> => {
   const startTime = Date.now();
@@ -828,6 +1017,7 @@ export const generateImage = async (
   const effectiveReferenceImages = boundedReferences.references;
   const continuityReferenceImage = boundedReferences.continuityReferenceImage;
   const referencePackType = options?.referencePackType || 'shot';
+  const outputMode = options?.outputMode || 'single-image';
   const hasAnyReference = effectiveReferenceImages.length > 0;
 
   if (boundedReferences.droppedCount > 0) {
@@ -880,6 +1070,36 @@ Output one cinematic still image.`;
             return lines;
           }
 
+          if (referencePackType === 'character-pack-generation') {
+            return [
+              '- First image is the uploaded source character image and is the single source of truth.',
+              '- Use source pixels and source identity as hard constraints for the official character pack.',
+              '- Preserve exact body shape, limb count, silhouette, face, markings, material, color palette, and accessories.',
+              '- Do not redesign, beautify, anthropomorphize, normalize, restyle, or reinterpret the character.',
+              '- Do not convert the source character into an upright cat mascot, bipedal toy, or generic animal.',
+            ];
+          }
+
+          if (
+            referencePackType === 'character-pack-lock' ||
+            referencePackType === 'character-pack-repair' ||
+            referencePackType === 'character-lock' ||
+            referencePackType === 'character-repair'
+          ) {
+            const lines = [
+              '- Provided character images are official canonical references and must be treated as the single source of truth.',
+              '- Preserve face identity, exact body shape, limb count, silhouette, facial markings, outfit structure, material response, color palette, signature accessories, and rendering fingerprint.',
+              '- Do not add new tails, wings, horns, ears, limbs, clothing, props, markings, or accessories that are not present in the official reference.',
+            ];
+            if (referencePackType === 'character-pack-repair' || referencePackType === 'character-repair') {
+              lines.push('- If one reference is the current drifting frame, keep its composition and action but repair character identity back to canonical standard.');
+            }
+            if (hasTurnaround) {
+              lines.push('- Some references are 3x3 turnaround sheets for angle-specific consistency.');
+            }
+            return lines;
+          }
+
           if (referencePackType === 'scene') {
             return ['- All provided images are scene/environment references.', '- Preserve location layout, atmosphere, and lighting logic.'];
           }
@@ -906,8 +1126,23 @@ Output one cinematic still image.`;
           }
           return lines;
         })();
-        const taskLabel = referencePackType === 'character'
+        const isOfficialLockedStoryboardGrid =
+          outputMode === 'storyboard-grid' &&
+          (referencePackType === 'character-pack-lock' || referencePackType === 'character-lock');
+        const taskLabel = outputMode === 'storyboard-grid'
+          ? (isOfficialLockedStoryboardGrid
+              ? 'official character pack locked storyboard grid'
+              : referencePackType === 'character-pack-repair' || referencePackType === 'character-repair'
+                ? 'official character pack repair storyboard grid'
+                : 'storyboard grid image')
+          : referencePackType === 'character'
           ? 'character image'
+          : referencePackType === 'character-pack-generation'
+            ? 'official character pack generation'
+          : referencePackType === 'character-pack-lock' || referencePackType === 'character-lock'
+            ? 'official character pack locked shot'
+            : referencePackType === 'character-pack-repair' || referencePackType === 'character-repair'
+              ? 'official character pack repair shot'
           : referencePackType === 'scene'
             ? 'scene/environment image'
             : referencePackType === 'prop'
@@ -916,14 +1151,32 @@ Output one cinematic still image.`;
                 ? 'style-controlled image with shape reference'
                 : 'cinematic shot';
         const sceneConsistencyRule = referencePackType === 'shot'
-          ? 'Strictly preserve scene visual style, lighting logic, and environment continuity from references.'
+          ? 'Preserve scene visual style, lighting logic, and environment continuity from references without overriding locked character identity.'
+          : referencePackType === 'character-pack-generation'
+            ? 'No scene, camera, storyboard, or cinematic shot context is allowed; this is only an official character turnaround pack.'
+          : isOfficialLockedStoryboardGrid
+            ? 'For storyboard grids, panel action, scene anchors, prop anchors, camera, and grid progression are mandatory alongside the official identity lock.'
+          : referencePackType === 'character-pack-lock' || referencePackType === 'character-lock'
+            ? 'Preserve scene and camera context, but never let scene changes override official character identity.'
+          : referencePackType === 'character-pack-repair' || referencePackType === 'character-repair'
+            ? 'Preserve current scene layout, shot composition, and lighting logic while repairing character drift.'
           : referencePackType === 'scene'
             ? 'Strictly preserve scene layout, atmosphere, and lighting logic.'
-            : referencePackType === 'shape'
-              ? 'Use references only for silhouette and spatial geometry; style and lighting must follow textual prompt.'
+          : referencePackType === 'shape'
+            ? 'Use references only for silhouette and spatial geometry; style and lighting must follow textual prompt.'
             : 'Keep visual style and lighting coherent with prompt and references.';
         const characterConsistencyRule = referencePackType === 'character'
           ? 'Generated character must remain identical to references (face, hair, proportions, outfit details).'
+          : referencePackType === 'character-pack-generation'
+            ? 'Do not redesign the uploaded character: preserve the nonstandard squat plush blob body, exact proportions, limb count, face identity, markings, materials, accessories, and rendering fingerprint; do not convert it into an upright cat mascot.'
+          : isOfficialLockedStoryboardGrid
+            ? 'Treat official character references as hard canonical constraints, but do not satisfy identity by returning a character turnaround sheet; redraw the same character performing every panel action in the requested scene.'
+          : referencePackType === 'character-pack-lock' || referencePackType === 'character-lock'
+            ? 'Treat official character references as hard canonical constraints: keep face identity, exact body shape, limb count, silhouette, facial markings, outfit structure, materials, render style, and signature accessories nearly unchanged; never invent new tails, wings, horns, limbs, clothing, props, markings, or accessories.'
+          : referencePackType === 'character-pack-repair' || referencePackType === 'character-repair'
+            ? 'Repair any character drift by force-matching the official references: recover the same face identity, exact body shape, limb count, proportions, facial markings, outfit details, materials, and render style while preserving shot intent; remove invented tails, wings, limbs, clothing, props, markings, or accessories.'
+          : referencePackType === 'shot'
+            ? 'If characters appear, treat character references as hard identity constraints: preserve face, silhouette, fur/skin or complexion, proportions, outfit details, and signature accessories consistently.'
           : referencePackType === 'shape'
             ? 'If characters appear, keep overall silhouette/proportions aligned with references but rely on prompt for style and materials.'
           : 'If characters appear, match referenced identity exactly (face, hair, proportions, signature details).';
@@ -938,20 +1191,44 @@ Output one cinematic still image.`;
         const turnaroundGuide = hasTurnaround
           ? '- If a 3x3 turnaround sheet is present, prioritize panel matching current camera angle.'
           : null;
-        const compactPrimaryPrompt = compactTextByWordsAndChars(normalizedUserPrompt, 520, 2800);
+        const shotPriorityGuide = referencePackType === 'shot'
+          ? '- Priority order: character identity consistency > scene continuity > prop detail fidelity.'
+          : referencePackType === 'character-pack-generation'
+            ? '- Priority order: uploaded source image fidelity > exact body proportions > clean 3x3 pack layout.'
+          : isOfficialLockedStoryboardGrid
+            ? '- Priority order: official character identity lock = panel action and scene/prop anchors > grid progression > material/render-style fidelity.'
+          : referencePackType === 'character-pack-lock' || referencePackType === 'character-lock'
+            ? '- Priority order: official character identity lock > material/render-style fidelity > scene continuity > prop detail fidelity.'
+          : referencePackType === 'character-pack-repair' || referencePackType === 'character-repair'
+            ? '- Priority order: repair character identity drift > preserve existing composition/action > maintain scene continuity.'
+          : null;
         const referenceGuides = [
           ...referenceRoleLines,
           continuityGuide,
         ].filter((line): line is string => Boolean(line));
+        const outputInstruction = outputMode === 'storyboard-grid'
+          ? '- Output exactly the requested unlabeled storyboard grid image with the required panel layout; do not collapse it into a single cinematic still, and do not draw panel labels or numbers.'
+          : referencePackType === 'character-pack-generation'
+            ? '- Output one clean square 3x3 official character turnaround sheet without text overlays, labels, watermarks, logos, or UI.'
+            : '- Output one cinematic still image without text overlays.';
         const consistencyRules = [
           `- ${sceneConsistencyRule}`,
           `- ${characterConsistencyRule}`,
           `- ${propConsistencyRule}`,
+          shotPriorityGuide,
           turnaroundGuide,
-          '- Output one cinematic still image without text overlays.',
+          outputInstruction,
         ].filter((line): line is string => Boolean(line));
 
-        finalPrompt = `
+        if (outputMode === 'storyboard-grid') {
+          finalPrompt = buildStoryboardGridReferencePrompt({
+            normalizedUserPrompt,
+            referenceRoleLines: referenceGuides,
+            consistencyRules,
+          });
+        } else {
+          const compactPrimaryPrompt = compactTextByWordsAndChars(normalizedUserPrompt, 520, 2800);
+          finalPrompt = `
 Task: Generate a ${taskLabel} using provided references.
 Primary prompt:
 ${compactPrimaryPrompt}
@@ -961,6 +1238,7 @@ ${referenceGuides.join('\n')}
 
 Consistency priorities:
 ${consistencyRules.join('\n')}`;
+        }
       }
     }
 
@@ -1021,14 +1299,20 @@ NEGATIVE PROMPT (strictly avoid): ${compactNegativePrompt}`;
     if (imageApiFormat === 'openai') {
       const hasOpenAiReferences = openAiReferenceSources.length > 0;
       const openAiEndpoint = resolveOpenAiImageEndpoint(imageModelEndpoint, hasOpenAiReferences);
-      const openAiSize = mapAspectRatioToOpenAiImageSize(aspectRatio);
+      const openAiSize = mapAspectRatioToOpenAiImageSize(aspectRatio, activeImageModel as any);
+      const requestUrl = buildModelRequestUrl(apiBase, openAiEndpoint, getCurrentAppOrigin());
 
       const response = await retryOperation(async () => {
         let res: Response;
         if (hasOpenAiReferences) {
-          const files = openAiReferenceSources
-            .map((img, index) => dataUrlToImageFile(img, `reference-${index + 1}.png`))
+          const files = (await Promise.all(openAiReferenceSources.map((img, index) => imageReferenceToFile(img, `reference-${index + 1}.png`))))
             .filter((file): file is File => Boolean(file));
+          if (files.length !== openAiReferenceSources.length) {
+            throw new Error(
+              `Some reference images could not be attached to the provider request ` +
+              `(${files.length}/${openAiReferenceSources.length}). Refresh expired scene/prop URLs or re-upload references before generation.`
+            );
+          }
           if (files.length === 0) {
             throw new Error('图片生成失败：参考图格式无效，请重新上传后重试。');
           }
@@ -1043,7 +1327,7 @@ NEGATIVE PROMPT (strictly avoid): ${compactNegativePrompt}`;
           formData.append('n', '1');
           files.forEach(file => formData.append('image[]', file));
 
-          res = await fetch(`${apiBase}${openAiEndpoint}`, {
+          res = await fetchImageRequest(requestUrl, {
             method: 'POST',
             headers: {
               'Authorization': `Bearer ${apiKey}`,
@@ -1062,7 +1346,7 @@ NEGATIVE PROMPT (strictly avoid): ${compactNegativePrompt}`;
             n: 1,
           };
 
-          res = await fetch(`${apiBase}${openAiEndpoint}`, {
+          res = await fetchImageRequest(requestUrl, {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
@@ -1128,7 +1412,7 @@ NEGATIVE PROMPT (strictly avoid): ${compactNegativePrompt}`;
     };
 
     const response = await retryOperation(async () => {
-      const res = await fetch(`${apiBase}${imageModelEndpoint}`, {
+      const res = await fetchImageRequest(buildModelRequestUrl(apiBase, imageModelEndpoint, getCurrentAppOrigin()), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -1256,7 +1540,7 @@ export const generateCharacterTurnaroundPanels = async (
   visualStyle: string,
   artDirection?: ArtDirection,
   language: string = '中文',
-  model: string = 'gpt-5.2',
+  model: string = 'gpt-5.4',
   abortSignal?: AbortSignal
 ): Promise<CharacterTurnaroundPanel[]> => {
   console.log(`🎭 generateCharacterTurnaroundPanels - 为角色 ${character.name} 生成九宫格造型视角`);
@@ -1417,6 +1701,7 @@ export const generateCharacterTurnaroundImage = async (
     : '';
 
   const prompt = `Create ONE character turnaround/reference sheet in a 3x3 grid (9 equal panels with thin white separators).
+Use the uploaded source image as the single source of truth for character identity.
 All panels must show the SAME character; only view angle and camera distance change.
 
 Visual Style: ${visualStyle} (${stylePrompt})
@@ -1427,6 +1712,10 @@ ${panelDescriptions}
 
 Constraints:
 - Output one single 3x3 grid image only
+- Do not redesign, beautify, anthropomorphize, normalize, restyle, or reinterpret the character
+- Preserve exact body shape, silhouette, limb count, face structure, facial markings, accessories, material response, color palette, and render quality from the source image
+- Do not invent tails, long limbs, wings, horns, clothing, props, new markings, logos, signatures, watermarks, UI labels, or any text overlay
+- Do not introduce scene, camera, storyboard, or cinematic shot context
 - Keep face, hair, body, clothing, and accessories consistent across all panels
 - Keep lighting/color style consistent and use a clean neutral background
 - Each panel should be clear, reference-quality, and well composed${artDirectionSuffix}
@@ -1450,8 +1739,8 @@ Top priority: the character must look like the same person in all 9 panels.`;
       turnaroundAspectRatio,
       false,
       false,
-      '',
-      { referencePackType: 'character' }
+      CHARACTER_OFFICIAL_PACK_NEGATIVE_PROMPT,
+      { referencePackType: 'character-pack-generation' }
     );
     console.log(`✅ 角色 ${character.name} 九宫格造型图片生成完成`);
     logScriptProgress(`角色「${character.name}」九宫格造型图片生成完成`);

@@ -1,0 +1,145 @@
+{
+  "characters": [
+    {
+      "id": "char_01",
+      "name": "小兽",
+      "hasReferenceImage": true,
+      "hasTurnaround": false,
+      "hasCasting": true
+    }
+  ],
+  "scenes": [
+    {
+      "id": "scene_01",
+      "location": "林间浅溪",
+      "hasReferenceImage": false
+    },
+    {
+      "id": "scene_02",
+      "location": "木桥前",
+      "hasReferenceImage": false
+    },
+    {
+      "id": "scene_03",
+      "location": "木桥上",
+      "hasReferenceImage": false
+    },
+    {
+      "id": "scene_04",
+      "location": "巨树下",
+      "hasReferenceImage": false
+    },
+    {
+      "id": "scene_05",
+      "location": "巨树外侧小径",
+      "hasReferenceImage": false
+    }
+  ],
+  "props": [
+    {
+      "id": "prop_01",
+      "name": "溪水",
+      "hasReferenceImage": false
+    },
+    {
+      "id": "prop_02",
+      "name": "旧木桥",
+      "hasReferenceImage": false
+    },
+    {
+      "id": "prop_03",
+      "name": "巨树",
+      "hasReferenceImage": false
+    },
+    {
+      "id": "prop_04",
+      "name": "树洞",
+      "hasReferenceImage": false
+    },
+    {
+      "id": "prop_05",
+      "name": "风与树叶声",
+      "hasReferenceImage": false
+    }
+  ],
+  "shots": [
+    {
+      "id": "shot-1",
+      "sceneId": "scene_01",
+      "characters": [
+        "char_01"
+      ],
+      "props": [
+        "prop_01",
+        "prop_02",
+        "prop_03"
+      ],
+      "keyframes": 0,
+      "hasNineGrid": false,
+      "hasVideo": false
+    },
+    {
+      "id": "shot-2",
+      "sceneId": "scene_02",
+      "characters": [
+        "char_01"
+      ],
+      "props": [
+        "prop_01",
+        "prop_02",
+        "prop_03",
+        "prop_05"
+      ],
+      "keyframes": 0,
+      "hasNineGrid": false,
+      "hasVideo": false
+    },
+    {
+      "id": "shot-3",
+      "sceneId": "scene_03",
+      "characters": [
+        "char_01"
+      ],
+      "props": [
+        "prop_01",
+        "prop_02",
+        "prop_03",
+        "prop_05"
+      ],
+      "keyframes": 0,
+      "hasNineGrid": false,
+      "hasVideo": false
+    },
+    {
+      "id": "shot-4",
+      "sceneId": "scene_04",
+      "characters": [
+        "char_01"
+      ],
+      "props": [
+        "prop_03",
+        "prop_04",
+        "prop_05"
+      ],
+      "keyframes": 0,
+      "hasNineGrid": false,
+      "hasVideo": false
+    },
+    {
+      "id": "shot-5",
+      "sceneId": "scene_05",
+      "characters": [
+        "char_01"
+      ],
+      "props": [
+        "prop_01",
+        "prop_02",
+        "prop_03",
+        "prop_05"
+      ],
+      "keyframes": 0,
+      "hasNineGrid": false,
+      "hasVideo": false
+    }
+  ]
+}

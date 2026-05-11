@@ -5,18 +5,18 @@
         xsi:schemaLocation="http://www.sitemaps.org/schemas/sitemap/0.9
         http://www.sitemaps.org/schemas/sitemap/0.9/sitemap.xsd">
   <url>
-    <loc>https://director.tree456.com/</loc>
+    <loc>https://rebuild.xima.ai/</loc>
     <lastmod>2026-02-27</lastmod>
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
     <image:image>
-      <image:loc>https://director.tree456.com/UI.png</image:loc>
-      <image:title>BigBanana AI Director homepage</image:title>
-      <image:caption>AI storyboard and short video generation platform</image:caption>
+      <image:loc>https://rebuild.xima.ai/branding/og-image.png</image:loc>
+      <image:title>Xima AI Director homepage</image:title>
+      <image:caption>Xima AI Director default access entry</image:caption>
     </image:image>
     <image:image>
-      <image:loc>https://director.tree456.com/logo.png</image:loc>
-      <image:title>BigBanana AI Director logo</image:title>
+      <image:loc>https://rebuild.xima.ai/branding/xima-logo.png</image:loc>
+      <image:title>Xima AI Director logo</image:title>
     </image:image>
   </url>
 </urlset>

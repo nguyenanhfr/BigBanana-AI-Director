@@ -1,83 +1,51 @@
 # API Key 错误处理机制说明
 
-## 问题描述
-系统偶尔会出现 `API Key missing. Please configure your AntSK API Key.` 错误，这意味着运行时 API Key 丢失或未正确配置。
+## 当前适用范围
 
-## 解决方案
+本文档描述的是 **Xima AI Director 当前版本** 的 API Key 错误处理机制。
 
-### 1. 自定义错误类 (`ApiKeyError`)
-在 `geminiService.ts` 中创建了自定义的 `ApiKeyError` 类：
+当前默认平台是 `https://rebuild.xima.ai`，但系统仍兼容切换其他 `new-api` 站点，因此错误判断不再绑定某个旧品牌文案，而是围绕“当前站点 API Key 缺失”来处理。
 
-```typescript
-export class ApiKeyError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'ApiKeyError';
-  }
-}
-```
+## 当前机制
 
-### 2. 统一错误抛出
-所有 API Key 检查现在都抛出 `ApiKeyError`：
+### 1. 统一 API Key 来源
 
-```typescript
-const checkApiKey = () => {
-  if (!runtimeApiKey) throw new ApiKeyError("API Key missing. Please configure your AntSK API Key.");
-  return runtimeApiKey;
-};
-```
+当前项目通过 `services/currentPlatformService.ts` 统一读写：
 
-### 3. 全局错误监听器
-在 `App.tsx` 中添加了两个全局错误监听器：
+- 当前 endpoint
+- 当前项目 API Key
 
-- **`error` 事件**：捕获同步代码中的错误
-- **`unhandledrejection` 事件**：捕获 Promise 中未处理的拒绝
+同时兼容 legacy storage key：
 
-```typescript
-useEffect(() => {
-  const handleError = (event: ErrorEvent) => {
-    if (event.error?.name === 'ApiKeyError' || 
-        event.error?.message?.includes('API Key missing')) {
-      console.warn('🔐 检测到 API Key 错误，正在返回登录页...');
-      handleClearKey(); // 清除 API Key 并返回登录页
-      event.preventDefault();
-    }
-  };
+- `xima_api_key`
+- `antsk_api_key`
+- `xima_current_endpoint`
+- `bigbanana_new_api_endpoint`
 
-  const handleUnhandledRejection = (event: PromiseRejectionEvent) => {
-    if (event.reason?.name === 'ApiKeyError' ||
-        event.reason?.message?.includes('API Key missing')) {
-      console.warn('🔐 检测到 API Key 错误，正在返回登录页...');
-      handleClearKey();
-      event.preventDefault();
-    }
-  };
+### 2. 错误判断去品牌化
 
-  window.addEventListener('error', handleError);
-  window.addEventListener('unhandledrejection', handleUnhandledRejection);
+`App.tsx` 中的全局错误监听不再依赖旧品牌 API Key 文案，而是统一处理以下缺 Key 信号：
 
-  return () => {
-    window.removeEventListener('error', handleError);
-    window.removeEventListener('unhandledrejection', handleUnhandledRejection);
-  };
-}, []);
-```
+- `API Key missing`
+- `API Key is missing`
+- `API Key 缺失`
 
-## 工作流程
+检测到这类错误时，会拉起模型配置入口，而不是继续让用户停留在失败状态。
 
-1. **API 调用失败** → `checkApiKey()` 检测到 `runtimeApiKey` 为空
-2. **抛出 ApiKeyError** → 自定义错误被抛出
-3. **全局捕获** → `window` 的错误监听器捕获到 `ApiKeyError`
-4. **自动处理**：
-   - 清除 localStorage 中的 API Key
-   - 清除内存中的 `apiKey` 和 `runtimeApiKey`
-   - 关闭当前项目
-   - 自动返回登录页面
-   - 阻止默认的错误提示
+### 3. 切站与会话处理
 
-## 优势
+当前平台切换由 `currentPlatformService` 统一处理：
 
-✅ **用户体验友好**：出现 API Key 错误时自动跳转，无需手动刷新
+- 切换 endpoint 时，清理 `bigbanana_new_api_session`
+- 保留当前项目 API Key
+- 让 `/account` 和主工作流重新读取当前站点状态
+
+## 现状结论
+
+- 当前默认品牌：`Xima AI Director`
+- 当前默认平台：`https://rebuild.xima.ai`
+- 当前错误处理：按“当前站点 API Key 缺失”统一处理
+- 当前兼容策略：保留 legacy storage key，但不再保留旧品牌错误文案
 
 ✅ **安全性**：确保无效的 Key 被立即清除
 

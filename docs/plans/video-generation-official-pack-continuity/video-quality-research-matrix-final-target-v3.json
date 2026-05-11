@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "acceptanceTarget": "final-forest-bridge-nine-grid-storyboard-quality-xiaoshou-continuity",
+  "notes": [
+    "Focused v3 iteration after v2 found no pass.",
+    "The strongest v2 clue was panel sequence plus official pack, but it re-composed the shot. This matrix strengthens first-frame composition lock.",
+    "Use the target-pack-v1 built from the user export JSON."
+  ],
+  "defaults": {
+    "seconds": 5,
+    "size": "1280x720",
+    "mode": "array-only",
+    "model": "doubao-seedance-2-0-260128",
+    "promptVariant": "exactFirstFrameHold"
+  },
+  "assets": {
+    "targetPanel01": "docs/plans/video-generation-official-pack-continuity/artifacts-video-quality-research/target-pack-v1/target-panel-01.png",
+    "targetPanel02": "docs/plans/video-generation-official-pack-continuity/artifacts-video-quality-research/target-pack-v1/target-panel-02.png",
+    "targetPanel03": "docs/plans/video-generation-official-pack-continuity/artifacts-video-quality-research/target-pack-v1/target-panel-03.png",
+    "targetPanel05": "docs/plans/video-generation-official-pack-continuity/artifacts-video-quality-research/target-pack-v1/target-panel-05.png",
+    "targetPanel07": "docs/plans/video-generation-official-pack-continuity/artifacts-video-quality-research/target-pack-v1/target-panel-07.png",
+    "officialSource": "docs/plans/video-generation-official-pack-continuity/artifacts-video-quality-research/target-pack-v1/official-source.png",
+    "officialTurnaround": "docs/plans/video-generation-official-pack-continuity/artifacts-video-quality-research/target-pack-v1/official-turnaround.png"
+  },
+  "promptVariants": {
+    "exactFirstFrameHold": "Use the first reference image as the exact opening frame and the strict composition source. The first video frame must preserve the same camera angle, subject position, mossy rocks, stream, bridge placement, lighting, and framing from the first reference. Do not re-center the character, do not move Xiaoshou to a new bridge pose, do not replace the scene with a different forest shot, and do not invent a human. Other reference images are only for Xiaoshou identity support. Preserve the exact mint-green round fluffy plush creature: large green eyes, cream face patch, pink cheeks and paws, green triangular cheek marks, white daisy hair accessory, and gold ear ring. Motion must be tiny: blink, subtle breathing, tiny eye movement, or a slight cautious lean. If motion would change identity or composition, keep the video nearly still. No horns, no long ears, no goat, deer, dog, cat, human, generic mascot, body stretch, text, watermark, UI, split-screen, or collage.",
+    "panelSequenceFirstFrameDominant": "The first reference image is the exact opening frame and has highest priority. Preserve its camera composition and bridge/stream/rock layout. Later panel references show only the intended direction of attention and continuity; they must not override or replace the first frame. Preserve Xiaoshou as the same mint-green round plush creature with green eyes, cream face, pink paws, daisy, gold ear ring, and green cheek marks. Use only micro motion. No new shot, no front-facing recenter, no human, no species change, no split-screen grid, no text."
+  },
+  "runs": [
+    {
+      "id": "final-panel-01-exact-plus-pack-v3",
+      "description": "Retest panel 01 plus official pack with a stronger exact first-frame composition lock.",
+      "startFrame": "targetPanel01",
+      "references": [
+        "officialSource",
+        "officialTurnaround"
+      ],
+      "promptVariant": "exactFirstFrameHold"
+    },
+    {
+      "id": "final-panel-sequence-exact-first-plus-pack-v3",
+      "description": "Retest the strongest v2 clue, but explicitly make panel 01 dominant over later panels.",
+      "startFrame": "targetPanel01",
+      "references": [
+        "targetPanel02",
+        "targetPanel03",
+        "officialSource",
+        "officialTurnaround"
+      ],
+      "promptVariant": "panelSequenceFirstFrameDominant"
+    },
+    {
+      "id": "final-panel-05-exact-plus-pack-5s-v3",
+      "description": "Retry the v2 static clip idea with valid 5-second duration and exact first-frame lock.",
+      "startFrame": "targetPanel05",
+      "references": [
+        "officialSource",
+        "officialTurnaround"
+      ],
+      "seconds": 5,
+      "promptVariant": "exactFirstFrameHold"
+    },
+    {
+      "id": "final-panel-07-exact-plus-pack-v3",
+      "description": "Test a bridge-edge panel that may be easier for the provider to preserve without re-composition.",
+      "startFrame": "targetPanel07",
+      "references": [
+        "officialSource",
+        "officialTurnaround"
+      ],
+      "promptVariant": "exactFirstFrameHold"
+    }
+  ]
+}

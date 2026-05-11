@@ -365,7 +365,7 @@ export const createNewEpisode = (projectId: string, seriesId: string, episodeNum
     targetDuration: '60s',
     language: '中文',
     visualStyle: '3d-animation',
-    shotGenerationModel: 'gpt-5.2',
+    shotGenerationModel: 'gpt-5.4',
     scriptData: null,
     shots: [],
     isParsingScript: false,
@@ -608,8 +608,17 @@ export const importIndexedDBData = async (
       payload.stores.projects.forEach((p: any) => {
         if (p.shots) {
           p.shots.forEach((s: any) => {
-            if (s.videoModel === 'veo-r2v' || s.videoModel === 'veo') {
-              s.videoModel = 'veo_3_1-fast';
+            if (
+              s.videoModel === 'veo-r2v' ||
+              s.videoModel === 'veo' ||
+              s.videoModel === 'veo-3.1' ||
+              s.videoModel === 'veo_3_1' ||
+              s.videoModel === 'veo_3_1-fast' ||
+              s.videoModel === 'veo_3_1-fast-4K' ||
+              String(s.videoModel || '').startsWith('veo_3_1_') ||
+              String(s.videoModel || '').startsWith('veo_3_0_r2v')
+            ) {
+              s.videoModel = 'veo-3.1-fast-generate-001';
             }
           });
         }
@@ -646,7 +655,7 @@ export const importIndexedDBData = async (
           createdAt: p.createdAt || Date.now(), lastModified: p.lastModified || Date.now(),
           stage: p.stage || 'script', rawScript: p.rawScript || '', targetDuration: p.targetDuration || '60s',
           language: p.language || '中文', visualStyle: p.visualStyle || '3d-animation',
-          shotGenerationModel: normalizeChatModelId(p.shotGenerationModel) || 'gpt-5.2',
+          shotGenerationModel: normalizeChatModelId(p.shotGenerationModel) || 'gpt-5.4',
           scriptData: p.scriptData
             ? {
                 ...p.scriptData,

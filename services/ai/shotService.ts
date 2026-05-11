@@ -29,6 +29,10 @@ import {
   resolvePromptTemplateConfig,
   withTemplateFallback,
 } from '../promptTemplateService';
+import {
+  CharacterIdentityBrief,
+  formatCharacterIdentityBriefsForPrompt,
+} from '../characterConsistencyService';
 
 const countEnglishWords = (text: string): number => {
   const matches = String(text || '').trim().match(/[A-Za-z0-9'-]+/g);
@@ -148,6 +152,69 @@ const parseNineGridTranslations = (
   return ordered;
 };
 
+const OFFICIAL_CASTING_STORYBOARD_LOCK_PROMPT = `OFFICIAL CASTING STORYBOARD LOCK:
+- The official character pack is the canonical identity source for every storyboard panel.
+- Do not convert the character into an upright cat mascot, bipedal toy, generic animal, human, or different creature.
+- Do not add a tail, wings, horns, long limbs, clothing, props, markings, or accessories that are not visible in the official character pack.
+- Do not lengthen limbs, add a torso, change body proportions, change face structure, change material, or change the rendering fingerprint.
+- Preserve exact silhouette, limb count, face identity, color palette, facial markings, material response, and signature accessories across all panels.
+- Scene, action, camera, and grid composition are mandatory storyboard requirements alongside official character identity.
+- Do not preserve identity by ignoring panel action or scene anchors.`;
+
+const OFFICIAL_CASTING_STORYBOARD_NEGATIVE_PROMPT = [
+  'upright cat mascot',
+  'bipedal toy redesign',
+  'generic animal',
+  'different creature',
+  'humanized character',
+  'new tail',
+  'visible tail',
+  'long limbs',
+  'added torso',
+  'changed body proportions',
+  'new clothing',
+  'new accessories',
+  'watermark',
+  'logo',
+  'text overlay',
+].join(', ');
+
+const isOfficialCastingStoryboardPackType = (
+  referencePackType?: 'shot' | 'character-lock' | 'character-repair' | 'character-pack-lock' | 'character-pack-repair'
+): boolean =>
+  referencePackType === 'character-pack-lock' ||
+  referencePackType === 'character-pack-repair' ||
+  referencePackType === 'character-lock' ||
+  referencePackType === 'character-repair';
+
+export type NineGridImageReferencePackType =
+  | 'shot'
+  | 'character-lock'
+  | 'character-repair'
+  | 'character-pack-lock'
+  | 'character-pack-repair';
+
+export interface NineGridImageRequestOptions {
+  hasTurnaround?: boolean;
+  panelCount?: StoryboardGridPanelCount;
+  promptTemplates?: PromptTemplateConfig;
+  promptPrefix?: string;
+  referencePackType?: NineGridImageReferencePackType;
+}
+
+export interface NineGridImageProviderRequest {
+  prompt: string;
+  referenceImages: string[];
+  aspectRatio: AspectRatio;
+  hasTurnaround: boolean;
+  negativePrompt: string;
+  options: {
+    referencePackType: NineGridImageReferencePackType;
+    outputMode: 'storyboard-grid';
+  };
+  layoutLabel: string;
+}
+
 
 // ============================================
 // 关键帧优化
@@ -162,7 +229,7 @@ export const optimizeBothKeyframes = async (
   sceneInfo: { location: string; time: string; atmosphere: string },
   characterInfo: string[],
   visualStyle: string,
-  model: string = 'gpt-5.2',
+  model: string = 'gpt-5.4',
   promptTemplates?: PromptTemplateConfig
 ): Promise<{ startPrompt: string; endPrompt: string }> => {
   console.log('🎨 optimizeBothKeyframes 调用 - 同时优化起始帧和结束帧 - 使用模型:', model);
@@ -217,7 +284,7 @@ export const optimizeKeyframePrompt = async (
   sceneInfo: { location: string; time: string; atmosphere: string },
   characterInfo: string[],
   visualStyle: string,
-  model: string = 'gpt-5.2',
+  model: string = 'gpt-5.4',
   promptTemplates?: PromptTemplateConfig
 ): Promise<string> => {
   console.log(`🎨 optimizeKeyframePrompt 调用 - ${frameType === 'start' ? '起始帧' : '结束帧'} - 使用模型:`, model);
@@ -294,7 +361,7 @@ export const generateActionSuggestion = async (
   endFramePrompt: string,
   cameraMovement: string,
   userInstruction?: string,
-  model: string = 'gpt-5.2',
+  model: string = 'gpt-5.4',
   targetDurationSeconds: number = 8,
   promptTemplates?: PromptTemplateConfig
 ): Promise<string> => {
@@ -349,7 +416,7 @@ export const splitShotIntoSubShots = async (
   sceneInfo: { location: string; time: string; atmosphere: string },
   characterNames: string[],
   visualStyle: string,
-  model: string = 'gpt-5.2',
+  model: string = 'gpt-5.4',
   promptTemplates?: PromptTemplateConfig
 ): Promise<{ subShots: any[] }> => {
   console.log('✂️ splitShotIntoSubShots 调用 - 使用模型:', model);
@@ -448,7 +515,7 @@ export const enhanceKeyframePrompt = async (
   visualStyle: string,
   cameraMovement: string,
   frameType: 'start' | 'end',
-  model: string = 'gpt-5.2',
+  model: string = 'gpt-5.4',
   promptTemplates?: PromptTemplateConfig
 ): Promise<string> => {
   console.log(`🎨 enhanceKeyframePrompt 调用 - ${frameType === 'start' ? '起始帧' : '结束帧'} - 使用模型:`, model);
@@ -499,7 +566,7 @@ const buildStoryboardGridPromptContext = (
   const gridLayout = `${layout.cols}x${layout.rows}`;
   const rowCount = layout.rows;
   const columnCount = layout.cols;
-  const layoutInstruction = `exactly ${rowCount} rows x ${columnCount} columns`;
+  const layoutInstruction = `${rowCount} rows x ${columnCount} columns`;
   const layoutExample = Array.from({ length: rowCount }, (_, rowIndex) => {
     const startPanel = rowIndex * columnCount + 1;
     const endPanel = startPanel + columnCount - 1;
@@ -533,7 +600,7 @@ export const generateNineGridPanels = async (
   actionSummary: string,
   cameraMovement: string,
   sceneInfo: { location: string; time: string; atmosphere: string },
-  characterNames: string[],
+  characterIdentityBriefs: CharacterIdentityBrief[],
   visualStyle: string,
   model?: string,
   panelCount: StoryboardGridPanelCount = 9,
@@ -567,7 +634,7 @@ export const generateNineGridPanels = async (
   );
   console.log(`🎬 ${layout.label}分镜 - 开始AI拆分视角...`);
 
-  const resolvedModel = model || getActiveChatModel()?.id || 'gpt-5.2';
+  const resolvedModel = model || getActiveChatModel()?.id || 'gpt-5.4';
   const systemPrompt = renderPromptTemplate(
     splitSystemTemplate,
     {
@@ -580,6 +647,7 @@ export const generateNineGridPanels = async (
       layoutSpecificConstraint,
     }
   );
+  const characterIdentityText = formatCharacterIdentityBriefsForPrompt(characterIdentityBriefs);
   const userPrompt = renderPromptTemplate(
     splitUserTemplate,
     {
@@ -596,12 +664,23 @@ export const generateNineGridPanels = async (
       location: sceneInfo.location,
       time: sceneInfo.time,
       atmosphere: sceneInfo.atmosphere,
-      characters: characterNames.length > 0 ? characterNames.join('。') : '无特定角色',
+      characters: characterIdentityText,
       visualStyle,
     }
   );
 
-  const fullPrompt = `${systemPrompt}\n\n${userPrompt}`;
+  const characterConsistencyBlock = characterIdentityBriefs.length > 0
+    ? `
+
+【角色一致性约束 - 高优先级】
+- 上述角色信息不是背景补充，而是当前镜头的身份约束。
+- 若角色有参考图，必须在所有 panel 中保持为同一角色，禁止将其泛化为“任意小狗 / 任意小兽 / 任意人物”。
+- 若角色有造型九宫格，需按当前镜头角度优先匹配对应视角。
+- 若角色有变体，必须使用当前镜头选中的变体而不是默认造型。
+`
+    : '';
+
+  const fullPrompt = `${systemPrompt}\n\n${userPrompt}${characterConsistencyBlock}`;
 
   const parsePanels = (responseText: string): NineGridPanel[] =>
     parseAndValidateNineGridPanels(responseText, layout.panelCount);
@@ -658,7 +737,7 @@ export const translateNineGridPanels = async (
 ): Promise<Array<{ index: number; descriptionZh: string }>> => {
   if (!panels.length) return [];
   const expectedCount = panels.length;
-  const resolvedModel = model || getActiveChatModel()?.id || 'gpt-5.2';
+  const resolvedModel = model || getActiveChatModel()?.id || 'gpt-5.4';
 
   const templates = promptTemplates || resolvePromptTemplateConfig();
   const template = withTemplateFallback(
@@ -699,7 +778,7 @@ export const reviseNineGridPanelsByInstruction = async (
     throw new Error('改写要求不能为空');
   }
 
-  const resolvedModel = model || getActiveChatModel()?.id || 'gpt-5.2';
+  const resolvedModel = model || getActiveChatModel()?.id || 'gpt-5.4';
   const sceneLocation = context.sceneInfo?.location || '未指定';
   const sceneTime = context.sceneInfo?.time || '未指定';
   const sceneAtmosphere = context.sceneInfo?.atmosphere || '未指定';
@@ -747,20 +826,16 @@ export const reviseNineGridPanelsByInstruction = async (
 };
 
 /**
- * 使用图像模型生成网格分镜图片（4/6/9）
+ * 构造网格分镜图片的最终 provider request。
+ * 审计和执行路径必须共用此 builder，避免 prompt/negative prompt 漂移。
  */
-export const generateNineGridImage = async (
+export const buildNineGridImageRequest = (
   panels: NineGridPanel[],
   referenceImages: string[] = [],
   visualStyle: string,
   aspectRatio: AspectRatio = '16:9',
-  options?: {
-    hasTurnaround?: boolean;
-    panelCount?: StoryboardGridPanelCount;
-    promptTemplates?: PromptTemplateConfig;
-  }
-): Promise<string> => {
-  const startTime = Date.now();
+  options?: NineGridImageRequestOptions
+): NineGridImageProviderRequest => {
   const layout = resolveStoryboardGridLayout(options?.panelCount || panels.length);
   const gridPromptContext = buildStoryboardGridPromptContext(layout);
   const {
@@ -798,7 +873,6 @@ export const generateNineGridImage = async (
     templates.nineGrid.imageNoTextConstraint,
     DEFAULT_PROMPT_TEMPLATE_CONFIG.nineGrid.imageNoTextConstraint
   );
-  console.log(`🎬 ${layout.label}分镜 - 开始生成网格图片...`);
 
   const stylePrompt = getStylePrompt(visualStyle);
 
@@ -819,7 +893,16 @@ export const generateNineGridImage = async (
     )
   ).join('\n');
 
-  const nineGridPrompt = `${renderPromptTemplate(
+  const promptPrefix = String(options?.promptPrefix || '').trim();
+  const officialLockPrompt = isOfficialCastingStoryboardPackType(options?.referencePackType)
+    ? OFFICIAL_CASTING_STORYBOARD_LOCK_PROMPT
+    : '';
+  const promptHeader = [promptPrefix, officialLockPrompt].filter(Boolean).join('\n\n');
+  const storyboardNegativePrompt = [
+    layoutNegativePrompt,
+    officialLockPrompt ? OFFICIAL_CASTING_STORYBOARD_NEGATIVE_PROMPT : '',
+  ].filter(Boolean).join(', ');
+  const nineGridPrompt = `${promptHeader ? `${promptHeader}\n\n` : ''}${renderPromptTemplate(
     imagePrefixTemplate,
     {
       gridLayout,
@@ -849,22 +932,56 @@ ${renderPromptTemplate(
 
 ${imageNoTextConstraintTemplate}`;
 
+  return {
+    prompt: nineGridPrompt,
+    referenceImages,
+    aspectRatio,
+    hasTurnaround: !!options?.hasTurnaround,
+    negativePrompt: storyboardNegativePrompt,
+    options: {
+      referencePackType: options?.referencePackType || 'shot',
+      outputMode: 'storyboard-grid',
+    },
+    layoutLabel: layout.label,
+  };
+};
+
+/**
+ * 使用图像模型生成网格分镜图片（4/6/9）
+ */
+export const generateNineGridImage = async (
+  panels: NineGridPanel[],
+  referenceImages: string[] = [],
+  visualStyle: string,
+  aspectRatio: AspectRatio = '16:9',
+  options?: NineGridImageRequestOptions
+): Promise<string> => {
+  const startTime = Date.now();
+  const imageRequest = buildNineGridImageRequest(
+    panels,
+    referenceImages,
+    visualStyle,
+    aspectRatio,
+    options
+  );
+  console.log(`🎬 ${imageRequest.layoutLabel}分镜 - 开始生成网格图片...`);
+
   try {
     const imageUrl = await generateImage(
-      nineGridPrompt,
-      referenceImages,
-      aspectRatio,
+      imageRequest.prompt,
+      imageRequest.referenceImages,
+      imageRequest.aspectRatio,
       false,
-      !!options?.hasTurnaround,
-      layoutNegativePrompt,
-      { referencePackType: 'shot' }
+      imageRequest.hasTurnaround,
+      imageRequest.negativePrompt,
+      imageRequest.options
     );
     const duration = Date.now() - startTime;
 
-    console.log(`✅ ${layout.label}分镜 - 图片生成完成，耗时: ${duration}ms`);
+    console.log(`✅ ${imageRequest.layoutLabel}分镜 - 图片生成完成，耗时: ${duration}ms`);
     return imageUrl;
   } catch (error: any) {
-    console.error(`❌ ${layout.label}分镜 - 图片生成失败:`, error);
-    throw new Error(`${layout.label}图片生成失败: ${error.message}`);
+    console.error(`❌ ${imageRequest.layoutLabel}分镜 - 图片生成失败:`, error);
+    throw new Error(`${imageRequest.layoutLabel}图片生成失败: ${error.message}`);
   }
 };

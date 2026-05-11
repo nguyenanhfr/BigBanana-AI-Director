@@ -13,4 +13,4 @@
  * - ai/shotService.ts     分镜辅助（关键帧优化、动作生成、镜头拆分、九宫格）
  */
 
-export * from './ai';
+export * from './ai/index.ts';

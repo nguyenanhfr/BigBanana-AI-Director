@@ -4,8 +4,9 @@
  */
 
 import { ChatModelDefinition, ChatOptions, ChatModelParams } from '../../types/model';
+import { DEFAULT_NEW_API_ENDPOINT } from '../../constants/platform';
 import { getApiKeyForModel, getApiBaseUrlForModel, getActiveChatModel } from '../modelRegistry';
-import { DEFAULT_CHAT_VERIFY_MODEL } from '../modelIdUtils';
+import { resolveChatModelIdForEndpoint, resolveChatVerifyModelForEndpoint } from '../modelIdUtils';
 
 /**
  * API Key 错误类
@@ -84,7 +85,7 @@ export const callChatApi = async (
   
   const apiBase = getApiBaseUrlForModel(activeModel.id);
   const endpoint = activeModel.endpoint || '/v1/chat/completions';
-  const apiModel = activeModel.apiModel || activeModel.id;
+  const apiModel = resolveChatModelIdForEndpoint(activeModel.apiModel || activeModel.id, apiBase) || activeModel.apiModel || activeModel.id;
   
   // 合并参数
   const params: ChatModelParams = {
@@ -184,7 +185,8 @@ export const callChatApi = async (
  */
 export const verifyApiKey = async (apiKey: string, baseUrl?: string): Promise<{ success: boolean; message: string }> => {
   try {
-    const url = baseUrl || 'https://api.antsk.cn';
+    const url = baseUrl || DEFAULT_NEW_API_ENDPOINT;
+    const verifyModel = resolveChatVerifyModelForEndpoint(url);
     
     const response = await fetch(`${url}/v1/chat/completions`, {
       method: 'POST',
@@ -193,7 +195,7 @@ export const verifyApiKey = async (apiKey: string, baseUrl?: string): Promise<{ 
         'Authorization': `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
-        model: DEFAULT_CHAT_VERIFY_MODEL,
+        model: verifyModel,
         messages: [{ role: 'user', content: '仅返回1' }],
         temperature: 0.1,
         max_tokens: 5,

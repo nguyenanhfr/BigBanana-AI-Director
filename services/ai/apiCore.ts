@@ -6,7 +6,8 @@
  * - media conversion helpers
  */
 
-import { AspectRatio } from "../../types";
+import type { AspectRatio } from "../../types.ts";
+import { DEFAULT_NEW_API_ENDPOINT } from '../../constants/platform';
 import {
   getGlobalApiKey as getRegistryApiKey,
   setGlobalApiKey as setRegistryApiKey,
@@ -22,7 +23,13 @@ import {
   getActiveAudioModel,
 } from '../modelRegistry';
 import { fetchMediaWithCorsFallback } from '../mediaFetchService';
-import { DEFAULT_CHAT_VERIFY_MODEL, normalizeChatModelId } from '../modelIdUtils';
+import { isExpiredSignedMediaUrl, summarizeMediaUrlForLog } from '../signedMediaUrl';
+import {
+  normalizeChatModelId,
+  resolveChatModelIdForEndpoint,
+  resolveChatVerifyModelForEndpoint,
+} from '../modelIdUtils';
+import { getFallbackApiKeyForEndpoint } from '../currentPlatformService';
 
 // ============================================
 // Script progress callback
@@ -58,8 +65,8 @@ export class ApiKeyError extends Error {
   }
 }
 
-/** Runtime fallback API key (backward compatibility). */
-let runtimeApiKey: string = process.env.API_KEY || '';
+/** Runtime override API key set by the UI or tests. */
+let runtimeApiKey: string = '';
 
 /** Set global API key for runtime + model registry */
 export const setGlobalApiKey = (key: string) => {
@@ -68,15 +75,40 @@ export const setGlobalApiKey = (key: string) => {
 };
 
 /** Default API base URL fallback */
-const DEFAULT_API_BASE = 'https://api.antsk.cn';
+const DEFAULT_API_BASE = DEFAULT_NEW_API_ENDPOINT;
+const FORMAL_XIMA_VEO_FAST_MODEL_ID = 'veo-3.1-fast-generate-001';
+
+const normalizeVideoModelId = (modelId?: string): string | undefined => {
+  if (!modelId) return modelId;
+  const trimmed = modelId.trim();
+  const normalized = trimmed.toLowerCase();
+  if (normalized.startsWith('veo-3.')) return trimmed;
+  if (
+    normalized === 'veo' ||
+    normalized === 'veo-3.1' ||
+    normalized === 'veo-r2v' ||
+    normalized === 'veo_3_1' ||
+    normalized === 'veo_3_1-fast' ||
+    normalized === 'veo_3_1-fast-4k' ||
+    normalized.startsWith('veo_3_1_') ||
+    normalized.startsWith('veo_3_0_r2v')
+  ) {
+    return FORMAL_XIMA_VEO_FAST_MODEL_ID;
+  }
+  return trimmed;
+};
 
 /** Resolve model by type and optional modelId */
 export const resolveModel = (type: 'chat' | 'image' | 'video' | 'audio', modelId?: string) => {
   if (modelId) {
-    const normalizedModelId = modelId.toLowerCase();
-    const compatModelId = type === 'chat' ? (normalizeChatModelId(modelId) || modelId) : modelId;
+    const compatModelId = type === 'chat'
+      ? (normalizeChatModelId(modelId) || modelId)
+      : type === 'video'
+        ? (normalizeVideoModelId(modelId) || modelId)
+        : modelId;
+    const normalizedModelId = compatModelId.toLowerCase();
     // Keep alias compatibility for model registry lookup.
-    const lookupId = normalizedModelId === 'veo_3_1-fast-4k' ? 'veo_3_1-fast' : compatModelId;
+    const lookupId = normalizedModelId === 'veo_3_1-fast-4k' ? FORMAL_XIMA_VEO_FAST_MODEL_ID : compatModelId;
     const model = getModelById(lookupId);
     if (model && model.type === type) return model;
 
@@ -89,14 +121,21 @@ export const resolveModel = (type: 'chat' | 'image' | 'video' | 'audio', modelId
 
 /** Resolve model name used in request body */
 export const resolveRequestModel = (type: 'chat' | 'image' | 'video' | 'audio', modelId?: string): string => {
-  // Preserve explicit 4k request model naming.
   if (modelId && modelId.toLowerCase() === 'veo_3_1-fast-4k') {
-    return modelId;
+    return FORMAL_XIMA_VEO_FAST_MODEL_ID;
   }
 
-  const compatModelId = type === 'chat' ? normalizeChatModelId(modelId) : modelId;
+  const compatModelId = type === 'chat'
+    ? normalizeChatModelId(modelId)
+    : type === 'video'
+      ? normalizeVideoModelId(modelId)
+      : modelId;
   const resolved = resolveModel(type, compatModelId);
-  return resolved?.apiModel || resolved?.id || compatModelId || '';
+  const requestModel = resolved?.apiModel || resolved?.id || compatModelId || '';
+  if (type !== 'chat') return requestModel;
+
+  const requestEndpoint = resolved ? getApiBaseUrlForModel(resolved.id) : DEFAULT_API_BASE;
+  return resolveChatModelIdForEndpoint(requestModel, requestEndpoint) || requestModel;
 };
 
 /**
@@ -129,11 +168,15 @@ export const checkApiKey = (type: 'chat' | 'image' | 'video' | 'audio' = 'chat',
   const registryKey = getRegistryApiKey();
   if (registryKey) return registryKey;
 
-  if (!runtimeApiKey) {
+  const fallbackApiKey = runtimeApiKey || getFallbackApiKeyForEndpoint(
+    resolvedModel ? getApiBaseUrlForModel(resolvedModel.id) : undefined
+  );
+
+  if (!fallbackApiKey) {
     throw new ApiKeyError('API Key is missing. Please configure it in model settings.');
   }
 
-  return runtimeApiKey;
+  return fallbackApiKey;
 };
 
 /** Get API base URL for model/type */
@@ -153,9 +196,9 @@ export const getApiBase = (type: 'chat' | 'image' | 'video' | 'audio' = 'chat', 
 export const getActiveChatModelName = (): string => {
   try {
     const model = getActiveChatModel();
-    return model?.apiModel || model?.id || 'gpt-5.2';
+    return model?.apiModel || model?.id || 'gpt-5.4';
   } catch {
-    return 'gpt-5.2';
+    return 'gpt-5.4';
   }
 };
 
@@ -433,21 +476,31 @@ const withJsonOutputGuardrails = (prompt: string): string => {
 };
 
 /** Parse HTTP error payload to Error with status field */
-export const parseHttpError = async (response: Response): Promise<Error> => {
-  const httpStatus = response.status;
-  let errorMessage = `HTTP error: ${httpStatus}`;
+export const readHttpErrorMessage = async (
+  response: Response,
+  fallback: string = `HTTP error: ${response.status}`
+): Promise<string> => {
+  const errorText = await response.text().catch(() => '');
+  if (!errorText) return fallback;
 
   try {
-    const errorData = await response.json();
-    errorMessage = errorData.error?.message || errorMessage;
+    const errorData = JSON.parse(errorText);
+    return (
+      errorData?.error?.message ||
+      errorData?.error?.code ||
+      errorData?.message ||
+      errorData?.msg ||
+      errorText
+    );
   } catch {
-    try {
-      const errorText = await response.text();
-      if (errorText) errorMessage = errorText;
-    } catch {
-      // ignore
-    }
+    return errorText;
   }
+};
+
+/** Parse HTTP error payload to Error with status field */
+export const parseHttpError = async (response: Response): Promise<Error> => {
+  const httpStatus = response.status;
+  const errorMessage = await readHttpErrorMessage(response, `HTTP error: ${httpStatus}`);
 
   const err: any = new Error(errorMessage);
   err.status = httpStatus;
@@ -461,7 +514,7 @@ export const parseHttpError = async (response: Response): Promise<Error> => {
 /** Non-stream chat completion */
 export const chatCompletion = async (
   prompt: string,
-  model: string = 'gpt-5.2',
+  model: string = 'gpt-5.4',
   temperature: number = 0.7,
   maxTokens: number = 8192,
   responseFormat?: 'json_object',
@@ -564,7 +617,7 @@ export const chatCompletion = async (
 /** Streaming chat completion (SSE) */
 export const chatCompletionStream = async (
   prompt: string,
-  model: string = 'gpt-5.2',
+  model: string = 'gpt-5.4',
   temperature: number = 0.7,
   responseFormat: 'json_object' | undefined,
   timeout: number = 600000,
@@ -719,6 +772,7 @@ export const chatCompletionStream = async (
 export const verifyApiKey = async (key: string): Promise<{ success: boolean; message: string }> => {
   try {
     const apiBase = getApiBase('chat');
+    const verifyModel = resolveChatVerifyModelForEndpoint(apiBase);
     const response = await fetch(`${apiBase}/v1/chat/completions`, {
       method: 'POST',
       headers: {
@@ -726,7 +780,7 @@ export const verifyApiKey = async (key: string): Promise<{ success: boolean; mes
         Authorization: `Bearer ${key}`,
       },
       body: JSON.stringify({
-        model: DEFAULT_CHAT_VERIFY_MODEL,
+        model: verifyModel,
         messages: [{ role: 'user', content: 'Return 1 only.' }],
         temperature: 0.1,
         max_tokens: 5,
@@ -785,11 +839,175 @@ export const convertVideoUrlToBase64 = async (url: string): Promise<string> => {
   }
 };
 
+const convertImageUrlToDataUrl = async (url: string): Promise<string> => {
+  const response = await fetchMediaWithCorsFallback(url);
+  if (!response.ok) {
+    throw new Error(`Failed to fetch image: HTTP ${response.status}`);
+  }
+
+  const blob = await response.blob();
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => resolve(reader.result as string);
+    reader.onerror = () => reject(new Error('Failed to convert image to data URL'));
+    reader.readAsDataURL(blob);
+  });
+};
+
+const MAX_REFERENCE_IMAGE_UPLOAD_BYTES = 4 * 1024 * 1024;
+const MAX_REFERENCE_IMAGE_UPLOAD_DIMENSION = 2048;
+const COMPRESSED_REFERENCE_IMAGE_QUALITY = 0.9;
+
+const replaceFileExtension = (filename: string, extension: string): string => {
+  const base = String(filename || 'reference').replace(/\.[^.]+$/, '');
+  return `${base}${extension}`;
+};
+
+const loadImageElement = async (src: string): Promise<HTMLImageElement> => {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('Failed to load image'));
+    img.src = src;
+  });
+};
+
+const optimizeImageFileForUpload = async (file: File, filename: string): Promise<File> => {
+  if (!file.type.startsWith('image/')) {
+    return file;
+  }
+
+  if (file.size <= MAX_REFERENCE_IMAGE_UPLOAD_BYTES) {
+    return file;
+  }
+
+  if (
+    typeof document === 'undefined' ||
+    typeof Image === 'undefined' ||
+    typeof URL === 'undefined' ||
+    typeof URL.createObjectURL !== 'function'
+  ) {
+    return file;
+  }
+
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await loadImageElement(objectUrl);
+    const width = img.naturalWidth || img.width;
+    const height = img.naturalHeight || img.height;
+    if (!width || !height) {
+      return file;
+    }
+
+    const scale = Math.min(1, MAX_REFERENCE_IMAGE_UPLOAD_DIMENSION / Math.max(width, height));
+    const targetWidth = Math.max(1, Math.round(width * scale));
+    const targetHeight = Math.max(1, Math.round(height * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = targetWidth;
+    canvas.height = targetHeight;
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      return file;
+    }
+
+    ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+
+    const optimizedBlob = await new Promise<Blob | null>((resolve) => {
+      canvas.toBlob(resolve, 'image/jpeg', COMPRESSED_REFERENCE_IMAGE_QUALITY);
+    });
+
+    if (!optimizedBlob || optimizedBlob.size >= file.size) {
+      return file;
+    }
+
+    console.info(
+      `[Image] Optimized reference upload ${file.size} -> ${optimizedBlob.size} bytes ` +
+      `(${width}x${height} -> ${targetWidth}x${targetHeight})`
+    );
+
+    return new File(
+      [optimizedBlob],
+      replaceFileExtension(filename, '.jpg'),
+      { type: optimizedBlob.type || 'image/jpeg' }
+    );
+  } catch (error) {
+    console.warn('optimizeImageFileForUpload failed:', error);
+    return file;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+};
+
+const dataUrlToImageFile = async (dataUrl: string, filename: string): Promise<File | null> => {
+  const match = dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+  if (!match) return null;
+
+  try {
+    const mimeType = match[1];
+    const base64Payload = match[2];
+    // Avoid fetch(data:) for multi-megabyte inline references; Chrome can stall on large data URLs.
+    const binary = typeof atob === 'function'
+      ? atob(base64Payload)
+      : Buffer.from(base64Payload, 'base64').toString('binary');
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new File([bytes], filename, { type: mimeType });
+  } catch {
+    return null;
+  }
+};
+
+export const imageReferenceToFile = async (reference: string, filename: string): Promise<File | null> => {
+  const trimmed = String(reference || '').trim();
+  if (!trimmed) return null;
+
+  const dataUrlFile = await dataUrlToImageFile(trimmed, filename);
+  if (dataUrlFile) {
+    return optimizeImageFileForUpload(dataUrlFile, filename);
+  }
+
+  if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('blob:')) {
+    if (/^https?:\/\//i.test(trimmed) && isExpiredSignedMediaUrl(trimmed)) {
+      console.warn(
+        `[Image] Skip expired signed reference URL: ${summarizeMediaUrlForLog(trimmed)}`
+      );
+      return null;
+    }
+
+    try {
+      const response = await fetchMediaWithCorsFallback(reference);
+      if (!response.ok) {
+        throw new Error(`Failed to fetch image: HTTP ${response.status}`);
+      }
+
+      const blob = await response.blob();
+      const mimeType = blob.type || 'image/png';
+      const file = new File([blob], filename, { type: mimeType });
+      return optimizeImageFileForUpload(file, filename);
+    } catch (error) {
+      console.warn('imageReferenceToFile failed:', error);
+      return null;
+    }
+  }
+
+  return null;
+};
+
 /**
  * Resize base64 PNG image to target size with cover strategy.
  * Return raw base64 (without data URI prefix).
  */
 export const resizeImageToSize = async (base64Data: string, targetWidth: number, targetHeight: number): Promise<string> => {
+  const trimmed = String(base64Data || '').trim();
+  const imageSrc = /^https?:\/\//i.test(trimmed)
+    ? await convertImageUrlToDataUrl(trimmed)
+    : /^data:image\//i.test(trimmed)
+      ? trimmed
+      : `data:image/png;base64,${trimmed.replace(/^data:image\/(png|jpeg|jpg|webp);base64,/i, '')}`;
+
   return new Promise((resolve, reject) => {
     const img = new Image();
 
@@ -819,7 +1037,7 @@ export const resizeImageToSize = async (base64Data: string, targetWidth: number,
     };
 
     img.onerror = () => reject(new Error('Failed to load image'));
-    img.src = `data:image/png;base64,${base64Data}`;
+    img.src = imageSrc;
   });
 };
 

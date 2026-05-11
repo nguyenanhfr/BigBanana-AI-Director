@@ -1,4 +1,4 @@
-import { Scene } from '../types';
+import type { Scene, Shot } from '../types.ts';
 
 const SCENE_NUMERIC_PATTERN = /^scene[-_]?0*(\d+)$/i;
 const CANONICAL_SHOT_PATTERN = /^shot-(\d+)(?:-(\d+))?$/i;
@@ -28,30 +28,46 @@ export const sceneIdsMatch = (left: string, right: string): boolean => {
   return rawLeft === rawRight || normalizeSceneId(rawLeft) === normalizeSceneId(rawRight);
 };
 
-export const findSceneByIdCompat = <T extends Pick<Scene, 'id'>>(
+export function findSceneByIdCompat(
+  scenes: Scene[] | undefined | null,
+  sceneId?: string
+): Scene | undefined;
+export function findSceneByIdCompat<T extends Pick<Scene, 'id'>>(
   scenes: T[] | undefined | null,
   sceneId?: string
-): T | undefined => {
+): T | undefined;
+export function findSceneByIdCompat<T extends Pick<Scene, 'id'>>(
+  scenes: T[] | undefined | null,
+  sceneId?: string
+): T | undefined {
   const targetId = trimId(sceneId || '');
   if (!targetId || !Array.isArray(scenes)) return undefined;
   return (
     scenes.find((scene) => trimId(scene.id) === targetId) ||
     scenes.find((scene) => sceneIdsMatch(scene.id, targetId))
   );
-};
+}
 
 export const resolveSceneIdCompat = <T extends Pick<Scene, 'id'>>(
   sceneId: string,
   scenes: T[] | undefined | null
 ): string => findSceneByIdCompat(scenes, sceneId)?.id || trimId(sceneId);
 
-export const filterBySceneIdCompat = <T extends { sceneId: string }>(
+export function filterBySceneIdCompat(
+  items: Shot[] | undefined | null,
+  sceneId: string
+): Shot[];
+export function filterBySceneIdCompat<T extends { sceneId: string }>(
   items: T[] | undefined | null,
   sceneId: string
-): T[] => {
+): T[];
+export function filterBySceneIdCompat<T extends { sceneId: string }>(
+  items: T[] | undefined | null,
+  sceneId: string
+): T[] {
   if (!Array.isArray(items)) return [];
   return items.filter((item) => sceneIdsMatch(item.sceneId, sceneId));
-};
+}
 
 export const reconcileShotSceneIds = <T extends { sceneId: string }>(
   shots: T[] | undefined | null,

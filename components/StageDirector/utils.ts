@@ -1,25 +1,29 @@
-import {
+import type {
   Shot,
   ProjectState,
   Keyframe,
   NineGridPanel,
   NineGridData,
   PromptTemplateConfig,
-} from '../../types';
+  VideoReferenceInput,
+  IdentityShapeGuardUsage,
+} from '../../types.ts';
 import {
   VISUAL_STYLE_PROMPTS,
   getStoryboardPositionLabel,
   resolveStoryboardGridLayout,
-} from './constants';
-import { getCameraMovementCompositionGuide } from './cameraMovementGuides';
-import { enhanceKeyframePrompt } from '../../services/aiService';
+} from './constants.ts';
+import { getCameraMovementCompositionGuide } from './cameraMovementGuides.ts';
 import {
   DEFAULT_PROMPT_TEMPLATE_CONFIG,
   renderPromptTemplate,
   resolvePromptTemplateConfig,
   withTemplateFallback,
-} from '../../services/promptTemplateService';
-import { findSceneByIdCompat } from '../../services/storyboardIdUtils';
+} from '../../services/promptTemplateService.ts';
+import { findSceneByIdCompat } from '../../services/storyboardIdUtils.ts';
+import { selectStoryboardReferenceImages } from '../../services/characterConsistencyService.ts';
+import { formatIdentityShapeGuardUsagesForPrompt } from '../../services/characterConsistencyService.ts';
+import type { ShotAssetBundle } from '../../services/shotAssetContractService.ts';
 
 const KEYFRAME_META_SPLITTER = '\n\n---PROMPT_META_START---';
 
@@ -30,24 +34,15 @@ const KEYFRAME_META_SPLITTER = '\n\n---PROMPT_META_START---';
  */
 export interface RefImagesResult {
   images: string[];
+  assetBundle: ShotAssetBundle;
   hasTurnaround: boolean;
+  hasOfficialCharacterLock: boolean;
   selectedTurnaroundCount: number;
   droppedTurnaroundCount: number;
 }
 
 const MAX_SHOT_REFERENCE_IMAGES = 5;
-
-const dedupeImageRefs = (images: string[]): string[] => {
-  const output: string[] = [];
-  const seen = new Set<string>();
-  images.forEach((img) => {
-    const normalized = String(img || '').trim();
-    if (!normalized || seen.has(normalized)) return;
-    seen.add(normalized);
-    output.push(normalized);
-  });
-  return output;
-};
+const FORMAL_XIMA_VEO_FAST_MODEL_ID = 'veo-3.1-fast-generate-001';
 
 export type VideoModelFamily = 'sora' | 'doubao-task' | 'veo-fast' | 'unknown';
 
@@ -64,23 +59,61 @@ export interface VideoPromptContext {
   hasEndFrame?: boolean;
 }
 
+export type VideoIdentityAnchorStatus = 'sent-reviewed-frame' | 'prompt-only' | 'missing';
+
+export const buildVideoIdentityAnchorPrompt = (
+  basePrompt: string,
+  hasOfficialCasting: boolean,
+  identityAnchorStatus: VideoIdentityAnchorStatus = 'prompt-only',
+  identityShapeGuards: IdentityShapeGuardUsage[] = []
+): string => {
+  if (!hasOfficialCasting) return basePrompt;
+
+  const identityAnchorBrief = identityAnchorStatus === 'sent-reviewed-frame'
+    ? '使用已发送给 provider 的已验收九格或首帧作为最高优先级视觉身份参考'
+    : '当前标准角色资产仅通过 prompt 约束，未作为 provider sent reference；不能把该路径视为身份硬锁';
+  const guardrail = `【视频身份锚点】当前镜头包含已锁定定妆的角色。${identityAnchorBrief}；保持脸部身份、头身比例、服装结构、材质纹理、主色关系、标志性配件与渲染风格；如果动作复杂度与身份保真冲突，降低动作复杂度，不重设计角色。结果仍需人工验收。`;
+
+  const guardPrompt = formatIdentityShapeGuardUsagesForPrompt(identityShapeGuards);
+  return `${basePrompt}\n\n${guardrail}${guardPrompt ? `\n\n${guardPrompt}` : ''}`;
+};
+
 const normalizeVideoModelIdForRouting = (videoModel: string): string => {
   const raw = (videoModel || '').trim();
-  if (!raw) return 'sora-2';
+  if (!raw) return 'xima-doubao-seedance-2-0-260128';
 
   const normalized = raw.toLowerCase();
 
+  if (normalized.startsWith('xima-doubao-seedance')) {
+    return raw.slice('xima-'.length);
+  }
+
+  if (normalized.startsWith('xima/doubao-seedance')) {
+    return raw.slice('xima/'.length);
+  }
+
+  if (normalized.startsWith('apiflow/doubao-seedance')) {
+    return raw.slice('apiflow/'.length);
+  }
+
+  if (normalized.startsWith('veo-3.')) {
+    return raw;
+  }
+
   if (normalized === 'veo_3_1-fast-4k') {
-    return 'veo_3_1-fast';
+    return FORMAL_XIMA_VEO_FAST_MODEL_ID;
   }
 
   if (
     normalized === 'veo' ||
+    normalized === 'veo-3.1' ||
     normalized === 'veo_3_1' ||
+    normalized === 'veo_3_1-fast' ||
     normalized === 'veo-r2v' ||
-    normalized.startsWith('veo_3_0_r2v')
+    normalized.startsWith('veo_3_0_r2v') ||
+    normalized.startsWith('veo_3_1_')
   ) {
-    return 'veo_3_1-fast';
+    return FORMAL_XIMA_VEO_FAST_MODEL_ID;
   }
 
   return raw;
@@ -106,16 +139,19 @@ export const resolveVideoModelRouting = (videoModel: string): VideoModelRouting 
   }
 
   if (id.startsWith('doubao-seedance')) {
+    const supportsSeedanceOfficialEndFrame = id.startsWith('doubao-seedance-2-0');
+
     return {
       family: 'doubao-task',
       normalizedModelId,
       supportsStartFrame: true,
-      supportsEndFrame: false,
+      supportsEndFrame: supportsSeedanceOfficialEndFrame,
       prefersNineGridStoryboard: true,
     };
   }
 
   if (
+    id.startsWith('veo-3.') ||
     id.startsWith('veo_3_1-fast') ||
     id.startsWith('veo_3_1_t2v_fast') ||
     id.startsWith('veo_3_1_i2v_s_fast')
@@ -169,73 +205,15 @@ export const routeVideoFrameInputs = (
  * 并通过 hasTurnaround 标记告知调用方，以便在提示词中正确描述。
  */
 export const getRefImagesForShot = (shot: Shot, scriptData: ProjectState['scriptData']): RefImagesResult => {
-  const primaryImages: string[] = [];
-  const turnaroundImages: string[] = [];
-
-  if (!scriptData) {
-    return {
-      images: [],
-      hasTurnaround: false,
-      selectedTurnaroundCount: 0,
-      droppedTurnaroundCount: 0,
-    };
-  }
-
-  // 1. 场景参考图（环境/氛围） - 优先级最高
-  const scene = findSceneByIdCompat(scriptData.scenes, shot.sceneId);
-  if (scene?.referenceImage) {
-    primaryImages.push(scene.referenceImage);
-  }
-
-  // 2. 角色参考图（外观）
-  if (shot.characters) {
-    shot.characters.forEach(charId => {
-      const char = scriptData.characters.find(c => String(c.id) === String(charId));
-      if (!char) return;
-
-      // 检查是否为此镜头选择了特定变体
-      const varId = shot.characterVariations?.[charId];
-      if (varId) {
-        const variation = char.variations?.find(v => v.id === varId);
-        if (variation?.referenceImage) {
-          primaryImages.push(variation.referenceImage);
-          return; // 使用变体图片而不是基础图片
-        }
-      }
-
-      // 基础参考图
-      if (char.referenceImage) {
-        primaryImages.push(char.referenceImage);
-      }
-
-      // 九宫格造型图属于“增强参考”，只在还有余量时再补充
-      if (char.turnaround?.status === 'completed' && char.turnaround.imageUrl) {
-        turnaroundImages.push(char.turnaround.imageUrl);
-      }
-    });
-  }
-
-  // 3. 道具参考图（物品一致性）
-  if (shot.props && scriptData.props) {
-    shot.props.forEach(propId => {
-      const prop = scriptData.props.find(p => String(p.id) === String(propId));
-      if (prop?.referenceImage) {
-        primaryImages.push(prop.referenceImage);
-      }
-    });
-  }
-
-  const dedupedPrimary = dedupeImageRefs(primaryImages);
-  const primarySet = new Set(dedupedPrimary);
-  const dedupedTurnaround = dedupeImageRefs(turnaroundImages).filter((img) => !primarySet.has(img));
-  const remainingSlots = Math.max(0, MAX_SHOT_REFERENCE_IMAGES - dedupedPrimary.length);
-  const selectedTurnaround = dedupedTurnaround.slice(0, remainingSlots);
+  const selection = selectStoryboardReferenceImages(shot, scriptData, MAX_SHOT_REFERENCE_IMAGES);
 
   return {
-    images: [...dedupedPrimary, ...selectedTurnaround],
-    hasTurnaround: selectedTurnaround.length > 0,
-    selectedTurnaroundCount: selectedTurnaround.length,
-    droppedTurnaroundCount: Math.max(0, dedupedTurnaround.length - selectedTurnaround.length),
+    images: selection.images,
+    assetBundle: selection.assetBundle,
+    hasTurnaround: selection.hasTurnaround,
+    hasOfficialCharacterLock: selection.hasOfficialCharacterLock,
+    selectedTurnaroundCount: selection.selectedTurnaroundCount,
+    droppedTurnaroundCount: selection.droppedTurnaroundCount,
   };
 };
 
@@ -382,8 +360,8 @@ export const buildKeyframePromptWithAI = async (
     return basicPrompt;
   }
   
-  // Use direct import from aiService; keep fallback behavior if enhancement fails.
   try {
+    const { enhanceKeyframePrompt } = await import('../../services/ai/shotService.ts');
     const enhanced = await enhanceKeyframePrompt(basicPrompt, visualStyle, cameraMovement, frameType, undefined, promptTemplates);
     return enhanced;
   } catch (error) {
@@ -1026,4 +1004,46 @@ export const cropPanelFromNineGrid = (
     };
     img.src = nineGridImageUrl;
   });
+};
+
+export const resolveStoryboardGridPanelCount = (
+  nineGrid?: Pick<NineGridData, 'layout' | 'panels'>
+): number => {
+  const layout = resolveStoryboardGridLayout(nineGrid?.layout?.panelCount, nineGrid?.panels?.length);
+  return Math.max(1, Math.min(layout.panelCount, nineGrid?.panels?.length || layout.panelCount));
+};
+
+export type StoryboardGridPanelImageResolver = (
+  nineGridImageUrl: string,
+  panelIndex: number,
+  layout?: NineGridData['layout']
+) => string | Promise<string>;
+
+const toStoryboardGridVideoReference = (
+  nineGrid: NineGridData,
+  image: string,
+  panelIndex: number
+): VideoReferenceInput => {
+  const sourceAssetId = nineGrid.id || 'ng-storyboard-grid';
+  return {
+    role: 'reference_image',
+    image,
+    sourceAssetId: `${sourceAssetId}:panel-${panelIndex + 1}`,
+    reviewStatus: nineGrid.contractPolicy?.reviewStatus || 'pending-review',
+    panelIndex: panelIndex + 1,
+  };
+};
+
+export const resolveStoryboardGridVideoReferences = async (
+  nineGrid?: NineGridData,
+  panelImageResolver: StoryboardGridPanelImageResolver = cropPanelFromNineGrid
+): Promise<VideoReferenceInput[]> => {
+  if (!nineGrid?.imageUrl) return [];
+  const panelCount = resolveStoryboardGridPanelCount(nineGrid);
+  const images = await Promise.all(
+    Array.from({ length: panelCount }, (_, index) =>
+      panelImageResolver(nineGrid.imageUrl!, index, nineGrid.layout)
+    )
+  );
+  return images.map((image, index) => toStoryboardGridVideoReference(nineGrid, image, index));
 };

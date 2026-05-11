@@ -1,0 +1,52 @@
+{
+  "status": "failed_human_review",
+  "startedAt": "2026-04-25T04:14:46.445Z",
+  "projectJson": "/Users/zzh/Downloads/bigbanana_project_sproj_mo83wrav_htlt_2026-04-22T03-23-09-277Z.json",
+  "characterImage": "/Users/zzh/Desktop/xiaoshou.png",
+  "characterImageDimensions": {
+    "width": 6431,
+    "height": 1180
+  },
+  "cleanStrategy": "Keep script text and base shot descriptions only; clear old visual assets and generated progress; inject xiaoshou.png as approved official casting pack.",
+  "envBackedRealRun": {
+    "required": true,
+    "dotenvPath": ".env",
+    "dotenvExists": true,
+    "loadedVariableCount": 5,
+    "note": "Secrets are loaded from .env into process.env and are never written to artifacts."
+  },
+  "activeModels": {
+    "chat": "gpt-5.4",
+    "image": "xima-doubao-seedream-5-0-260128"
+  },
+  "panelCount": 4,
+  "shots": [
+    {
+      "id": "shot-1",
+      "sceneId": "scene_01",
+      "actionSummary": "大全景开场，镜头沿溪流低位对角跟踪小兽冲入浅溪，水花四溅后脚下一滑，狼狈扑腾又立刻叉腰逞强；随后镜头缓慢推近并微微上摇，带出前方横跨溪面的旧木桥与桥头沉默巨树，小兽的表情从嘴硬自嘲渐渐收住，最终抬脚朝桥走去。",
+      "cameraMovement": "Diagonal Tracking Shot + Dolly Shot + Tilt Up Shot",
+      "referenceCount": 1,
+      "hasOfficialCharacterLock": true,
+      "referencePackType": "character-pack-lock",
+      "status": "generated",
+      "panelsPath": "docs/plans/character-casting-offset-acceptance/artifacts-official-pack-env/01-shot-1-panels.json",
+      "imagePath": "docs/plans/character-casting-offset-acceptance/artifacts-official-pack-env/01-shot-1-storyboard.png",
+      "humanVerdictRequired": true,
+      "humanVerdict": "fail",
+      "humanVerdictReason": "Tail/body-proportion drift and watermark are visible in generated storyboard."
+    }
+  ],
+  "completedAt": "2026-04-25T04:15:40.755Z",
+  "acceptanceConclusion": "fail",
+  "reviewedAt": "2026-04-25T04:16:16.520Z",
+  "humanVisualVerdict": {
+    "status": "fail",
+    "reasons": [
+      "角色仍偏成普通猫型，不是上传图里的圆滚团子体型。",
+      "多个 panel 新增了明显尾巴。",
+      "四肢和身体比例被拉长，低重心短脚掌结构丢失。",
+      "右下角包含“AI生成”水印，不满足零文字/零水印验收标准。"
+    ]
+  }
+}

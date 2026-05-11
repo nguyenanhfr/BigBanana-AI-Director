@@ -1,7 +1,7 @@
 import React from 'react';
 import { FileText, Users, Clapperboard, Film, ChevronLeft, ListTree, HelpCircle, Cpu, Sun, Moon, Loader2, FolderOpen, BookOpen, Globe, Palette, User } from 'lucide-react';
-import logoImg from '../logo.png';
 import { useTheme } from '../contexts/ThemeContext';
+import { APP_MARK_URL, PLATFORM_NAME } from '../constants/brand';
 import { USER_MANUAL_URL, OFFICIAL_WEBSITE_URL, CREATIVE_HOME_URL, COPYRIGHT_TEXT } from '../constants/links';
 
 interface SidebarProps {
@@ -29,11 +29,11 @@ const Sidebar: React.FC<SidebarProps> = ({ currentStage, setStage, onExit, proje
   return (
     <aside className="w-72 bg-[var(--bg-base)] border-r border-[var(--border-primary)] h-screen fixed left-0 top-0 flex flex-col z-50 select-none">
       <div className="p-6 border-b border-[var(--border-subtle)]">
-        <a href="https://tree456.com/" target="_blank" rel="noopener noreferrer" className="flex items-center gap-3 mb-6 group cursor-pointer">
-          <img src={logoImg} alt="Logo" className="w-8 h-8 flex-shrink-0 transition-transform group-hover:scale-110" />
+        <a href={OFFICIAL_WEBSITE_URL} target="_blank" rel="noopener noreferrer" className="flex items-center gap-3 mb-6 group cursor-pointer">
+          <img src={APP_MARK_URL} alt={`${PLATFORM_NAME} mark`} className="w-8 h-8 flex-shrink-0 transition-transform group-hover:scale-110" />
           <div className="overflow-hidden">
-            <h1 className="text-sm font-bold text-[var(--text-primary)] tracking-wider group-hover:text-[var(--text-secondary)] transition-colors">BigBanana</h1>
-            <p className="text-[10px] text-[var(--text-tertiary)] tracking-widest group-hover:text-[var(--text-secondary)] transition-colors">专业版</p>
+            <h1 className="text-sm font-bold text-[var(--text-primary)] tracking-wider group-hover:text-[var(--text-secondary)] transition-colors">{PLATFORM_NAME}</h1>
+            <p className="text-[10px] text-[var(--text-tertiary)] tracking-widest group-hover:text-[var(--text-secondary)] transition-colors">AI Director</p>
           </div>
         </a>
         <button
@@ -133,7 +133,7 @@ const Sidebar: React.FC<SidebarProps> = ({ currentStage, setStage, onExit, proje
         <div className="flex gap-3 pt-2">
           <a href={OFFICIAL_WEBSITE_URL} target="_blank" rel="noopener noreferrer"
             className="flex items-center gap-1.5 text-[var(--text-muted)] hover:text-[var(--accent-text)] transition-colors"
-            title="树语智能官网"
+            title="Xima AI Director 官网"
           >
             <Globe className="w-3.5 h-3.5" />
             <span className="font-mono text-[10px] tracking-wide">官网</span>
@@ -141,7 +141,7 @@ const Sidebar: React.FC<SidebarProps> = ({ currentStage, setStage, onExit, proje
           <span className="text-[var(--border-secondary)]">|</span>
           <a href={CREATIVE_HOME_URL} target="_blank" rel="noopener noreferrer"
             className="flex items-center gap-1.5 text-[var(--text-muted)] hover:text-[var(--accent-text)] transition-colors"
-            title="BigBanana 创作主页"
+            title="Xima AI Director 创作主页"
           >
             <Palette className="w-3.5 h-3.5" />
             <span className="font-mono text-[10px] tracking-wide">创作主页</span>

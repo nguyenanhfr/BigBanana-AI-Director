@@ -21,7 +21,7 @@ interface TokensPanelProps {
   onToggleToken: (token: NewApiToken) => Promise<void>;
   onDeleteToken: (token: NewApiToken) => Promise<void>;
   onCopyToken: (token: NewApiToken) => Promise<void>;
-  onUseTokenInProject: (token: NewApiToken) => void;
+  onUseTokenInProject: (token: NewApiToken) => Promise<void>;
 }
 
 export const TokensPanel: React.FC<TokensPanelProps> = ({
@@ -91,7 +91,7 @@ export const TokensPanel: React.FC<TokensPanelProps> = ({
               )}
 
               <div className="border border-[var(--border-primary)] bg-[var(--bg-secondary)] px-4 py-4 text-sm leading-6 text-[var(--text-tertiary)]">
-                如果你准备把它直接用于当前项目，建议先创建一个名字明确、便于回填的令牌，例如 “BigBanana-创作主 Key”。
+                如果你准备把它直接用于当前项目，建议先创建一个名字明确、便于回填的令牌，例如 “Xima-创作主 Key”。
               </div>
 
               <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
@@ -145,7 +145,7 @@ export const TokensPanel: React.FC<TokensPanelProps> = ({
                   <Loader2 className="h-5 w-5 animate-spin" />
                 </div>
               ) : tokens.length === 0 ? (
-                <EmptyState title="还没有令牌" description="先创建一个新的令牌，再把它一键设为当前项目的全局 API Key。" />
+                <EmptyState title="还没有令牌" description="先创建一个新的令牌，再把它一键设为当前站点的项目 API Key。" />
               ) : (
                 tokens.map((token) => {
                   const statusMeta = getTokenStatusMeta(token.status);
@@ -164,7 +164,7 @@ export const TokensPanel: React.FC<TokensPanelProps> = ({
                           <button onClick={() => void onCopyToken(token)} className="flex items-center gap-2 border border-[var(--border-primary)] px-3 py-2 text-[10px] font-bold uppercase tracking-widest text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:border-[var(--border-secondary)] transition-colors">
                             <Copy className="w-3.5 h-3.5" /> 复制
                           </button>
-                          <button onClick={() => onUseTokenInProject(token)} className="flex items-center gap-2 border border-[var(--border-primary)] px-3 py-2 text-[10px] font-bold uppercase tracking-widest text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:border-[var(--border-secondary)] transition-colors">
+                          <button onClick={() => void onUseTokenInProject(token)} className="flex items-center gap-2 border border-[var(--border-primary)] px-3 py-2 text-[10px] font-bold uppercase tracking-widest text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:border-[var(--border-secondary)] transition-colors">
                             <Key className="w-3.5 h-3.5" /> 设为项目 Key
                           </button>
                           {(token.status === 1 || token.status === 2) && (

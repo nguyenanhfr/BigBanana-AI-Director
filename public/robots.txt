@@ -1,5 +1,5 @@
-# BigBanana AI Director - Robots.txt
-# https://director.tree456.com/robots.txt
+# Xima AI Director - Robots.txt
+# https://rebuild.xima.ai/robots.txt
 
 User-agent: *
 Allow: /
@@ -8,7 +8,7 @@ Disallow: /node_modules/
 Disallow: /seo-check.html
 
 # Sitemap
-Sitemap: https://director.tree456.com/sitemap.xml
+Sitemap: https://rebuild.xima.ai/sitemap.xml
 
 # Google
 User-agent: Googlebot

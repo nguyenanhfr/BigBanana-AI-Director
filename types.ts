@@ -122,6 +122,8 @@ export interface CharacterTurnaroundPanel {
   description: string;     // 该格子的视觉描述
 }
 
+export type CharacterTurnaroundReviewStatus = 'pending' | 'approved' | 'rejected';
+
 /**
  * 角色九宫格造型设计数据
  * 提供角色的多视角参考图，用于在分镜生成时按镜头角度匹配最佳参考
@@ -131,9 +133,151 @@ export interface CharacterTurnaroundData {
   imageUrl?: string;                    // 生成的九宫格整图 (base64)，直接作为多视角参考图使用
   prompt?: string;                      // 生成时使用的完整提示词
   status: 'pending' | 'generating_panels' | 'panels_ready' | 'generating_image' | 'completed' | 'failed';
+  generationMode?: 'source-derived' | 'ai-generated';
+  reviewStatus?: CharacterTurnaroundReviewStatus; // 人工验收状态；completed 不等于 approved
+  generationAudit?: GenerationAuditSummaryMetadata;
   // generating_panels: AI正在生成9个视角描述
   // panels_ready: 视角描述已生成，等待用户确认/编辑后再生成图片
   // generating_image: 用户已确认，正在生成九宫格图片
+}
+
+export type CharacterCastingAssessment = 'pending' | 'direct-lock' | 'needs-repair' | 'rejected';
+export type CharacterCastingStatus =
+  | 'empty'
+  | 'assessing'
+  | 'repairing'
+  | 'locked'
+  | 'pack-generating'
+  | 'pack-review'
+  | 'pack-approved'
+  | 'pack-failed'
+  | 'pack-ready';
+export type CharacterCastingSourceType = 'official-upload' | 'repairable-upload';
+export type CharacterCastingLockMode = 'official-lock';
+export type CharacterCastingRepairCandidateLabel = '最大保真' | '项目融合' | '清洁标准图';
+export type CharacterOfficialPackStatus =
+  | 'generating'
+  | 'review'
+  | 'approved'
+  | 'rejected'
+  | 'repairing'
+  | 'failed';
+export type CharacterOfficialPackGenerationMode = 'source-derived' | 'ai-generated' | 'turnaround-derived';
+
+export interface CharacterCastingRepairCandidate {
+  id: string;
+  imageUrl: string;
+  label: CharacterCastingRepairCandidateLabel;
+}
+
+export interface CharacterOfficialPackChecklistItem {
+  key: string;
+  label: string;
+  expected: string;
+  status: 'pending' | 'pass' | 'fail';
+  notes?: string;
+}
+
+export interface CharacterOfficialPack {
+  id: string;
+  status: CharacterOfficialPackStatus;
+  sourceImage: string;
+  turnaroundSheetImage?: string;
+  generationMode?: CharacterOfficialPackGenerationMode;
+  heroImage?: string;
+  turnaroundImage?: string;
+  faceCloseupImage?: string;
+  silhouetteImage?: string;
+  materialSwatchImage?: string;
+  identityPrompt?: string;
+  negativePrompt?: string;
+  fidelityChecklist: CharacterOfficialPackChecklistItem[];
+  generationAudit?: GenerationAuditSummaryMetadata;
+  approvedAt?: number;
+  version: number;
+}
+
+export type IdentityShapeGuardSource =
+  | 'auto-generated'
+  | 'user-reviewed'
+  | 'user-edited'
+  | 'repair-feedback'
+  | 'rollback';
+
+export type IdentityShapeGuardStatus =
+  | 'pending-review'
+  | 'confirmed'
+  | 'archived';
+
+export interface IdentityShapeGuardVersion {
+  id: string;
+  version: number;
+  source: IdentityShapeGuardSource;
+  status: IdentityShapeGuardStatus;
+  summary: string;
+  mustPreserve: string[];
+  mustAvoid: string[];
+  promptText?: string;
+  derivedFromAssetIds: string[];
+  parentVersion?: number;
+  createdAt: number;
+  note?: string;
+  feedback?: string;
+}
+
+export interface IdentityShapeGuardUsage {
+  characterId: string;
+  characterName: string;
+  version: number;
+  source: IdentityShapeGuardSource;
+  status: IdentityShapeGuardStatus;
+  summary: string;
+  mustPreserve: string[];
+  mustAvoid: string[];
+  derivedFromAssetIds: string[];
+}
+
+export type CharacterActionAssetStatus =
+  | 'generating'
+  | 'review'
+  | 'approved'
+  | 'rejected'
+  | 'failed';
+
+export type CharacterActionAssetKey =
+  | 'run'
+  | 'slip'
+  | 'hands-on-hips'
+  | 'walk'
+  | 'close-up'
+  | 'neutral';
+
+export interface CharacterActionAsset {
+  id: string;
+  actionKey: CharacterActionAssetKey;
+  label: string;
+  imageUrl: string;
+  status: CharacterActionAssetStatus;
+  sourcePackId?: string;
+  prompt?: string;
+  approvedAt?: number;
+  version: number;
+}
+
+export interface CharacterCastingData {
+  sourceImage?: string;
+  sourceType?: CharacterCastingSourceType;
+  assessment?: CharacterCastingAssessment;
+  canonicalImage?: string;
+  canonicalPrompt?: string;
+  styleSummary?: string;
+  lockMode?: CharacterCastingLockMode;
+  status?: CharacterCastingStatus;
+  repairCandidates?: CharacterCastingRepairCandidate[];
+  officialPack?: CharacterOfficialPack;
+  identityShapeGuardVersions?: IdentityShapeGuardVersion[];
+  identityShapeGuardActiveVersion?: number;
+  version?: number;
 }
 
 export interface Character {
@@ -148,12 +292,15 @@ export interface Character {
   coreFeatures?: string;
   shapeReferenceImage?: string; // Optional reference image used only for shape/silhouette guidance during generation
   referenceImage?: string;
+  casting?: CharacterCastingData;
   turnaround?: CharacterTurnaroundData;
+  actionAssets?: CharacterActionAsset[];
   variations: CharacterVariation[];
   status?: 'pending' | 'generating' | 'completed' | 'failed';
   libraryId?: string;
   libraryVersion?: number;
   version?: number;
+  generationAudit?: GenerationAuditSummaryMetadata;
 }
 
 export interface Scene {
@@ -166,10 +313,18 @@ export interface Scene {
   negativePrompt?: string; // 负面提示词，用于排除不想要的元素
   shapeReferenceImage?: string; // Optional reference image used only for shape/silhouette guidance during generation
   referenceImage?: string; // 场景参考图，存储为base64格式（data:image/png;base64,...）
+  reviewStatus?: StageContractReviewStatus;
+  contractAnchors?: {
+    spatialLayout?: string;
+    lighting?: string;
+    colorTone?: string;
+    atmosphere?: string;
+  };
   status?: 'pending' | 'generating' | 'completed' | 'failed'; // 生成状态，用于loading状态持久化
   libraryId?: string;
   libraryVersion?: number;
   version?: number;
+  generationAudit?: GenerationAuditSummaryMetadata;
 }
 
 /**
@@ -186,10 +341,18 @@ export interface Prop {
   negativePrompt?: string; // 负面提示词，用于排除不想要的元素
   shapeReferenceImage?: string; // Optional reference image used only for shape/silhouette guidance during generation
   referenceImage?: string; // 道具参考图，存储为base64格式（data:image/png;base64,...）
+  reviewStatus?: StageContractReviewStatus;
+  contractAnchors?: {
+    shape?: string;
+    material?: string;
+    markerDetails?: string;
+    colorTone?: string;
+  };
   status?: 'pending' | 'generating' | 'completed' | 'failed'; // 生成状态，用于loading状态持久化
   libraryId?: string;
   libraryVersion?: number;
   version?: number;
+  generationAudit?: GenerationAuditSummaryMetadata;
 }
 
 export type AssetLibraryItemType = 'character' | 'scene' | 'prop';
@@ -205,6 +368,68 @@ export interface AssetLibraryItem {
   data: Character | Scene | Prop;
 }
 
+export type StageContractReviewStatus =
+  | 'draft'
+  | 'generated'
+  | 'pending-review'
+  | 'approved'
+  | 'rejected'
+  | 'needs-repair'
+  | 'fallback'
+  | 'experimental'
+  | 'unknown';
+
+export type StageContractSourceAssetRole =
+  | 'character'
+  | 'scene'
+  | 'prop'
+  | 'action'
+  | 'storyboard'
+  | 'keyframe'
+  | 'video';
+
+export interface StageContractSourceAssetRef {
+  id: string;
+  role: StageContractSourceAssetRole;
+  version?: number;
+  reviewStatus: StageContractReviewStatus;
+}
+
+export interface StageContractArtifactRef {
+  path?: string;
+  sha256?: string;
+  mediaType?: string;
+  bytes?: number;
+  auditSnapshotId?: string;
+  requestFingerprint?: string;
+}
+
+export interface GenerationAuditSummaryMetadata {
+  auditSnapshotId: string;
+  requestFingerprint: string;
+  target: string;
+  status: string;
+  modelId?: string;
+  identityReference: string;
+  frameRoute: string;
+  renderer: string;
+  promptLength: number;
+  referenceSourceAssetIds: string[];
+  droppedReferenceSourceAssetIds: string[];
+  identityShapeGuards?: IdentityShapeGuardUsage[];
+  riskNotes: string[];
+}
+
+export interface StageContractPolicyMetadata {
+  reviewStatus: StageContractReviewStatus;
+  sourceAssetIds: StageContractSourceAssetRef[];
+  artifact?: StageContractArtifactRef;
+  fallbackPolicy?: 'none' | 'fallback' | 'experimental';
+  blockedReason?: string;
+  riskNotes?: string[];
+  generationAudit?: GenerationAuditSummaryMetadata;
+}
+
 export interface Keyframe {
   id: string;
   type: 'start' | 'end';
@@ -212,6 +437,7 @@ export interface Keyframe {
   promptVersions?: PromptVersion[]; // Prompt edit history with rollback support
   imageUrl?: string; // 关键帧图像，存储为base64格式（data:image/png;base64,...）
   status: 'pending' | 'generating' | 'completed' | 'failed';
+  contractPolicy?: StageContractPolicyMetadata;
 }
 
 export interface VideoInterval {
@@ -224,6 +450,7 @@ export interface VideoInterval {
   videoPrompt?: string; // 视频生成时使用的提示词
   promptVersions?: PromptVersion[]; // Prompt edit history with rollback support
   status: 'pending' | 'generating' | 'completed' | 'failed';
+  contractPolicy?: StageContractPolicyMetadata;
 }
 
 /**
@@ -255,14 +482,33 @@ export interface NineGridPanel {
  * 九宫格分镜预览数据
  */
 export interface NineGridData {
+  id?: string;              // Stable storyboard-grid artifact id for contract references
   panels: NineGridPanel[];  // 网格格子的描述数据
   layout?: StoryboardGridLayoutMeta; // 当前网格布局（4/6/9）
   imageUrl?: string;        // 生成的网格图片 (base64)
   prompt?: string;          // 生成时使用的完整提示词
   status: 'pending' | 'generating_panels' | 'panels_ready' | 'generating_image' | 'completed' | 'failed';
+  contractPolicy?: StageContractPolicyMetadata;
+  roleToStoryboardAcceptance?: RoleToStoryboardAcceptance;
   // generating_panels: AI正在生成网格镜头描述
   // panels_ready: 镜头描述已生成，等待用户确认/编辑后再生成图片
   // generating_image: 用户已确认，正在生成网格图片
+}
+
+export type RoleToStoryboardAcceptanceStatus = 'approved' | 'needs-review' | 'rejected';
+
+export interface RoleToStoryboardPanelFinding {
+  panelIndex: number;
+  status: RoleToStoryboardAcceptanceStatus;
+  reasons: string[];
+}
+
+export interface RoleToStoryboardAcceptance {
+  status: RoleToStoryboardAcceptanceStatus;
+  strictness: 'high';
+  checkedAgainst: 'official-role-pack' | 'none';
+  panelFindings: RoleToStoryboardPanelFinding[];
+  scriptRewriteWarnings: string[];
 }
 
 export type DubbingMode = 'narration' | 'dialogue';
@@ -280,6 +526,18 @@ export interface ShotDubbing {
   status: DubbingStatus;
   error?: string;
   generatedAt?: number;
+  auditSummary?: {
+    id: string;
+    target: 'audio';
+    textDigest: string;
+    textLength: number;
+    mode: string;
+    language: string;
+    modelId: string;
+    voice?: string;
+    outputFormat?: string;
+    audioDigest?: string;
+  };
 }
 
 export interface Shot {
@@ -295,10 +553,19 @@ export interface Shot {
   keyframes: Keyframe[];
   interval?: VideoInterval;
   qualityAssessment?: ShotQualityAssessment;
-  videoModel?: 'veo' | 'sora-2' | 'veo_3_1-fast' | 'veo_3_1-fast-4K' | 'veo_3_1_t2v_fast_landscape' | 'veo_3_1_t2v_fast_portrait' | 'veo_3_1_i2v_s_fast_fl_landscape' | 'veo_3_1_i2v_s_fast_fl_portrait' | 'doubao-seedance-1-5-pro' | 'doubao-seedance-1-5-pro-251215' | 'doubao-seedance-2-0-260128'; // Video generation model selection
+  videoModel?: 'veo' | 'sora-2' | 'veo_3_1-fast' | 'veo_3_1-fast-4K' | 'veo_3_1_t2v_fast_landscape' | 'veo_3_1_t2v_fast_portrait' | 'veo_3_1_i2v_s_fast_fl_landscape' | 'veo_3_1_i2v_s_fast_fl_portrait' | 'veo-3.0-generate-001' | 'veo-3.1-generate-001' | 'veo-3.1-fast-generate-001' | 'veo-3.1-lite-generate-001' | 'doubao-seedance-1-5-pro' | 'doubao-seedance-1-5-pro-251215' | 'doubao-seedance-2-0-260128' | 'xima-doubao-seedance-2-0-260128' | 'xima-doubao-seedance-2-0-fast-260128' | 'xima/doubao-seedance-2-0-260128' | 'xima/doubao-seedance-2-0-fast-260128'; // Video generation model selection
   videoInputMode?: 'keyframes' | 'storyboard-grid'; // 视频驱动方式：首尾帧 / 网格分镜（互斥）
   nineGrid?: NineGridData; // 可选的九宫格分镜预览数据（高级功能）
   dubbing?: ShotDubbing; // 镜头配音（旁白/对话）
+  generationMeta?: {
+    lightweightPromptRecords?: Array<{
+      id: string;
+      operation: string;
+      modelId: string;
+      resultLength: number;
+      createdAt: number;
+    }>;
+  };
 }
 
 /**
@@ -355,6 +622,21 @@ export interface ScriptData {
     // Fingerprint of visualized script + duration/model (shot generation inputs).
     shotsKey?: string;
     generatedAt?: number;
+    pipelineAuditSummaries?: Array<{
+      id: string;
+      stage: string;
+      modelId: string;
+      inputDigest: string;
+      createdAt: number;
+      outputCounts?: Record<string, number | undefined>;
+    }>;
+    lightweightPromptRecords?: Array<{
+      id: string;
+      operation: string;
+      modelId: string;
+      resultLength: number;
+      createdAt: number;
+    }>;
   };
 }
 
@@ -453,6 +735,15 @@ export interface Episode {
   sceneRefs: EpisodeSceneRef[];
   propRefs: EpisodePropRef[];
   promptTemplateOverrides?: PromptTemplateOverrides;
+  scriptAuditMeta?: {
+    lightweightPromptRecords?: Array<{
+      id: string;
+      operation: string;
+      modelId: string;
+      resultLength: number;
+      createdAt: number;
+    }>;
+  };
   scriptGenerationCheckpoint?: ScriptGenerationCheckpoint | null;
 }
 
@@ -474,6 +765,26 @@ export type AspectRatio = '16:9' | '9:16' | '1:1';
  * 视频时长类型（仅异步视频模型支持）
  */
 export type VideoDuration = 4 | 5 | 8 | 10 | 12 | 15;
+
+export type VideoReferenceRole = 'first_frame' | 'last_frame' | 'reference_image';
+
+export interface VideoReferenceInput {
+  role: VideoReferenceRole;
+  image: string;
+  sourceAssetId?: string;
+  sourceAssetVersion?: number;
+  reviewStatus?: StageContractReviewStatus;
+  panelIndex?: number;
+}
+
+export interface RoleAwareVideoGenerateOptions {
+  model?: string;
+  aspectRatio?: AspectRatio;
+  duration?: VideoDuration;
+  references?: VideoReferenceInput[];
+  resolution?: string;
+  returnLastFrame?: boolean;
+}
 
 /**
  * 模型提供商配置

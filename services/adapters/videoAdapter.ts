@@ -106,6 +106,11 @@ const SORA_COMPATIBLE_VIDEO_MODELS = new Set([
 const isSoraCompatibleVideoModel = (modelName: string): boolean =>
   SORA_COMPATIBLE_VIDEO_MODELS.has((modelName || '').trim().toLowerCase());
 
+const isXimaVeoVideoModel = (modelName: string): boolean => {
+  const normalized = (modelName || '').trim().toLowerCase();
+  return /^veo-3\.[01].*generate-001$/.test(normalized);
+};
+
 /**
  * 调用同步 chat/completions 视频 API
  */
@@ -240,7 +245,9 @@ const callSoraApi = async (
   const references = [options.startImage, options.endImage].filter(Boolean) as string[];
   const resolvedModel = apiModel || 'sora-2';
   const isSoraCompatibleModel = isSoraCompatibleVideoModel(resolvedModel);
-  const useReferenceArray = resolvedModel.toLowerCase().startsWith('veo_3_1-fast');
+  const useReferenceArray =
+    resolvedModel.toLowerCase().startsWith('veo_3_1-fast') ||
+    isXimaVeoVideoModel(resolvedModel);
 
   if (isSoraCompatibleModel && references.length >= 2) {
     console.warn('⚠️ Capability routing: sora-2 only supports start-frame reference. End-frame reference will be ignored.');

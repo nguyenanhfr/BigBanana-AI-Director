@@ -17,11 +17,12 @@ import { Save, CheckCircle } from 'lucide-react';
 import { saveEpisode, loadEpisode } from './services/storageService';
 import { setGlobalApiKey } from './services/aiService';
 import { setLogCallback, clearLogCallback } from './services/renderLogService';
+import { getCurrentApiKey, setCurrentApiKey } from './services/currentPlatformService';
 import { useAlert } from './components/GlobalAlert';
 import { ProjectProvider, useProjectContext } from './contexts/ProjectContext';
 import { checkCharacterSync, checkSceneSync, checkPropSync } from './services/characterSyncService';
 import AssetSyncBanner from './components/CharacterLibrary/AssetSyncBanner';
-import logoImg from './logo.png';
+import { APP_MARK_URL, APP_NAME } from './constants/brand';
 
 const isNineGridGenerating = (status?: string): boolean =>
   status === 'generating_panels' ||
@@ -78,8 +79,8 @@ function MobileWarning() {
   return (
     <div className="h-screen bg-[var(--bg-base)] flex items-center justify-center p-6">
       <div className="max-w-md text-center space-y-6">
-        <img src={logoImg} alt="Logo" className="w-20 h-20 mx-auto mb-4" />
-        <h1 className="text-2xl font-bold text-[var(--text-primary)] mb-2">BigBanana AI Director</h1>
+        <img src={APP_MARK_URL} alt={`${APP_NAME} mark`} className="w-20 h-20 mx-auto mb-4" />
+        <h1 className="text-2xl font-bold text-[var(--text-primary)] mb-2">{APP_NAME}</h1>
         <div className="bg-[var(--bg-primary)] border border-[var(--border-primary)] rounded-xl p-8">
           <p className="text-[var(--text-tertiary)] text-base leading-relaxed mb-4">为了获得最佳体验，请使用 PC 端浏览器访问。</p>
           <p className="text-[var(--text-muted)] text-sm">本应用需要较大的屏幕空间和桌面级浏览器环境才能正常运行。</p>
@@ -305,21 +306,27 @@ function AppRoutes() {
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [showModelConfig, setShowModelConfig] = useState(false);
   const [apiKey, setApiKeyState] = useState('');
+  const shouldOpenModelConfig = (message?: string) =>
+    !!message && (
+      message.includes('API Key missing') ||
+      message.includes('API Key is missing') ||
+      message.includes('API Key 缺失')
+    );
 
   useEffect(() => {
-    const storedKey = localStorage.getItem('antsk_api_key');
+    const storedKey = getCurrentApiKey();
     if (storedKey) { setApiKeyState(storedKey); setGlobalApiKey(storedKey); }
     if (shouldShowOnboarding()) setShowOnboarding(true);
   }, []);
 
   useEffect(() => {
     const handleError = (event: ErrorEvent) => {
-      if (event.error?.message?.includes('API Key missing') || event.error?.message?.includes('AntSK API Key')) {
+      if (shouldOpenModelConfig(event.error?.message)) {
         setShowModelConfig(true); event.preventDefault();
       }
     };
     const handleRejection = (event: PromiseRejectionEvent) => {
-      if (event.reason?.message?.includes('API Key missing') || event.reason?.message?.includes('AntSK API Key')) {
+      if (shouldOpenModelConfig(event.reason?.message)) {
         setShowModelConfig(true); event.preventDefault();
       }
     };
@@ -329,8 +336,9 @@ function AppRoutes() {
   }, []);
 
   const handleSaveApiKey = (key: string) => {
-    if (key) { setApiKeyState(key); setGlobalApiKey(key); localStorage.setItem('antsk_api_key', key); }
-    else { setApiKeyState(''); setGlobalApiKey(''); localStorage.removeItem('antsk_api_key'); }
+    setCurrentApiKey(key);
+    setApiKeyState(key);
+    setGlobalApiKey(key);
   };
 
   return (

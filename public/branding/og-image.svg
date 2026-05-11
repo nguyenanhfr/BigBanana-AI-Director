@@ -1,0 +1,26 @@
+<svg width="1200" height="630" viewBox="0 0 1200 630" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="106" y1="70" x2="1080" y2="580" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#020617"/>
+      <stop offset="0.5" stop-color="#0F172A"/>
+      <stop offset="1" stop-color="#1D4ED8"/>
+    </linearGradient>
+    <linearGradient id="card" x1="92" y1="74" x2="462" y2="424" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#1E293B"/>
+      <stop offset="1" stop-color="#0F172A"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="630" fill="url(#bg)"/>
+  <circle cx="1086" cy="82" r="240" fill="#38BDF8" fill-opacity="0.12"/>
+  <circle cx="982" cy="522" r="280" fill="#1E40AF" fill-opacity="0.22"/>
+  <rect x="82" y="74" width="388" height="388" rx="48" fill="url(#card)" stroke="#334155" stroke-width="2"/>
+  <rect x="126" y="118" width="300" height="300" rx="40" fill="#0B1120"/>
+  <path d="M180 164H246L287 226L328 164H394L321 274L409 410H343L287 322L231 410H165L253 274L180 164Z" fill="#E2E8F0"/>
+  <path d="M287 226L321 274L287 322L253 274L287 226Z" fill="#38BDF8"/>
+  <text x="526" y="212" fill="#E2E8F0" font-family="Inter, Helvetica, Arial, sans-serif" font-size="74" font-weight="700">Xima AI Director</text>
+  <text x="530" y="288" fill="#93C5FD" font-family="Inter, Helvetica, Arial, sans-serif" font-size="32" letter-spacing="8">AI MANGA / SHORT-DRAMA STUDIO</text>
+  <text x="530" y="382" fill="#E2E8F0" font-family="Inter, Helvetica, Arial, sans-serif" font-size="34">剧本拆解 · 角色场景 · 分镜规划 · 视频生成 · 导出交付</text>
+  <text x="530" y="438" fill="#CBD5E1" font-family="Inter, Helvetica, Arial, sans-serif" font-size="26">默认接入 rebuild.xima.ai，保留兼容 new-api 站点切换能力</text>
+  <rect x="530" y="494" width="312" height="66" rx="18" fill="#0EA5E9"/>
+  <text x="686" y="536" text-anchor="middle" fill="#F8FAFC" font-family="Inter, Helvetica, Arial, sans-serif" font-size="28" font-weight="700">rebuild.xima.ai</text>
+</svg>

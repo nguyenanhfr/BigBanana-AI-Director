@@ -1,0 +1,237 @@
+{
+  "schemaVersion": 1,
+  "layer": "C",
+  "target": "xiaoshou-final-forest-bridge",
+  "acceptanceTarget": "approved-nine-grid-storyboard-quality",
+  "status": "defined",
+  "productGate": {
+    "status": "closed",
+    "reason": "W/Y/X paths are defined but not yet validated on Xiaoshou."
+  },
+  "providerPolicy": {
+    "phase": "alpha-doc",
+    "realProviderCallsAllowed": false,
+    "videoModelsObservedOnXima": [
+      "Apiflow/doubao-seedance-2-0-260128",
+      "doubao-seedance-1-5-pro-251215",
+      "doubao-seedance-2-0-260128",
+      "doubao-seedance-2-0-fast"
+    ],
+    "directOfficialKeyStatus": "not-confirmed",
+    "note": "Phase alpha-run must explicitly confirm Seedance official API key, credit budget, endpoint, and whether role=first_frame/last_frame is supported by the chosen route."
+  },
+  "assets": {
+    "targetStoryboard": "docs/plans/video-generation-official-pack-continuity/artifacts-video-quality-research/target-pack-v1/target-storyboard.png",
+    "targetPanel01": "docs/plans/video-generation-official-pack-continuity/artifacts-video-quality-research/target-pack-v1/target-panel-01.png",
+    "targetPanel05": "docs/plans/video-generation-official-pack-continuity/artifacts-video-quality-research/target-pack-v1/target-panel-05.png",
+    "officialSource": "docs/plans/video-generation-official-pack-continuity/artifacts-video-quality-research/target-pack-v1/official-source.png",
+    "officialTurnaround": "docs/plans/video-generation-official-pack-continuity/artifacts-video-quality-research/target-pack-v1/official-turnaround.png",
+    "storyboardGrid": "docs/plans/video-generation-official-pack-continuity/artifacts-keyframe-pivot/phase-alpha/storyboard-grid-v1/storyboard-grid.png",
+    "panel01Start": "docs/plans/video-generation-official-pack-continuity/artifacts-keyframe-pivot/phase-alpha/keyframe-pairs/kf-panel01-static-v1/start.png",
+    "panel01End": "docs/plans/video-generation-official-pack-continuity/artifacts-keyframe-pivot/phase-alpha/keyframe-pairs/kf-panel01-static-v1/end.png",
+    "panel05Start": "docs/plans/video-generation-official-pack-continuity/artifacts-keyframe-pivot/phase-alpha/keyframe-pairs/kf-panel05-static-v1/start.png",
+    "panel05End": "docs/plans/video-generation-official-pack-continuity/artifacts-keyframe-pivot/phase-alpha/keyframe-pairs/kf-panel05-static-v1/end.png"
+  },
+  "layerVerdicts": {
+    "layerA": "docs/plans/video-generation-official-pack-continuity/artifacts-keyframe-pivot/phase-alpha/character-asset-pack-v1/layer-A-verdict.json",
+    "layerBW": "docs/plans/video-generation-official-pack-continuity/artifacts-keyframe-pivot/phase-alpha/storyboard-grid-v1/layer-B-W-verdict.json",
+    "layerBYPanel01": "docs/plans/video-generation-official-pack-continuity/artifacts-keyframe-pivot/phase-alpha/keyframe-pairs/kf-panel01-static-v1/layer-B-Y-verdict.json",
+    "layerBYPanel05": "docs/plans/video-generation-official-pack-continuity/artifacts-keyframe-pivot/phase-alpha/keyframe-pairs/kf-panel05-static-v1/layer-B-Y-verdict.json"
+  },
+  "promptVariants": {
+    "wStoryboardSequence": "Use the reference image as a 3x3 temporal storyboard, not as a single collage frame. Generate a continuous 15-second video by following the nine cells in reading order, one cell per shot, with smooth transitions between shots. Preserve Xiaoshou as the same mint-green round fluffy plush creature in every shot: large green eyes, cream face patch, pink cheeks and paws, green triangular cheek marks, white daisy hair accessory, and gold ear ring. Preserve the forest stream, mossy rocks, old wooden bridge, dusk lighting, and the same story beats. If action complexity threatens identity, reduce motion and keep transitions gentle. No text, no split-screen grid in the output, no UI, no watermark, no species change, no humanization.",
+    "yFirstLastFrame": "Interpolate between the first frame and last frame while preserving the same Xiaoshou identity and same shot composition. The subject must stay the mint-green round plush creature with large green eyes, cream face, pink cheeks and paws, green cheek marks, daisy, and gold ear ring. Motion should be tiny: blink, subtle breathing, tiny eye movement, or a cautious lean. Do not redesign the character, do not change species, do not change the bridge/stream scene.",
+    "xOmniNaive": "Use all provided reference images to generate a low-motion video of Xiaoshou in the forest stream wooden bridge scene. Preserve the same plush identity, accessories, and scene relationship. Keep motion tiny and prioritize identity over action. No text, no watermark, no species change.",
+    "xOmniTagged": "@图1作为视频第一帧和构图最高优先级; @图2作为Xiaoshou正面身份参考; @图3作为Xiaoshou转面和配件参考. Generate a low-motion video in the forest stream wooden bridge scene. Preserve the exact same Xiaoshou identity: mint-green round fluffy plush body, large green eyes, cream face, pink cheeks and paws, green triangular cheek marks, white daisy, and gold ear ring. If references conflict, @图1 composition wins and @图2/@图3 only constrain identity. No text, no watermark, no species change, no humanization.",
+    "xFirstFrameSingle": "Use the first reference image as the exact opening frame and strict composition source. Generate a near-static video with only blink, subtle breathing, or tiny eye movement. Preserve Xiaoshou identity and the forest bridge scene. No additional reference interpretation, no character redesign, no text, no watermark."
+  },
+  "validationRules": [
+    {
+      "entry": "storyboard_sequence",
+      "rule": "prompt must include temporal sequence language: reading order, one cell per shot, smooth transitions"
+    },
+    {
+      "entry": "first_last_frame",
+      "rule": "request manifest must include role=first_frame and role=last_frame"
+    },
+    {
+      "entry": "omni_reference",
+      "useAtSyntax": false,
+      "rule": "prompt must not contain @图N assignments"
+    },
+    {
+      "entry": "omni_reference",
+      "useAtSyntax": true,
+      "rule": "prompt must contain explicit @图N assignments"
+    },
+    {
+      "entry": "first_frame",
+      "rule": "request must send one image only and no last_frame"
+    }
+  ],
+  "runs": [
+    {
+      "id": "video-W-storyboard-grid-seedance20-v1",
+      "entry": "storyboard_sequence",
+      "model": "Apiflow/doubao-seedance-2-0-260128",
+      "seconds": 15,
+      "size": "1280x720",
+      "requiresVerdict": "layerBW",
+      "promptVariant": "wStoryboardSequence",
+      "imageInputs": [
+        {
+          "asset": "storyboardGrid",
+          "role": "storyboard_sequence",
+          "priority": "primary"
+        }
+      ],
+      "expectedChecks": [
+        "temporal trigger prompt present",
+        "one storyboard grid image sent",
+        "no split-screen grid output accepted as pass"
+      ]
+    },
+    {
+      "id": "video-Y-panel01-seedance15-v1",
+      "entry": "first_last_frame",
+      "model": "doubao-seedance-1-5-pro-251215",
+      "seconds": 5,
+      "size": "1280x720",
+      "requiresVerdict": "layerBYPanel01",
+      "promptVariant": "yFirstLastFrame",
+      "imageInputs": [
+        {
+          "asset": "panel01Start",
+          "role": "first_frame",
+          "priority": "primary"
+        },
+        {
+          "asset": "panel01End",
+          "role": "last_frame",
+          "priority": "primary"
+        }
+      ],
+      "expectedChecks": [
+        "role first_frame present",
+        "role last_frame present",
+        "same Xiaoshou identity across start, middle, and end"
+      ]
+    },
+    {
+      "id": "video-Y-panel05-seedance15-v1",
+      "entry": "first_last_frame",
+      "model": "doubao-seedance-1-5-pro-251215",
+      "seconds": 5,
+      "size": "1280x720",
+      "requiresVerdict": "layerBYPanel05",
+      "promptVariant": "yFirstLastFrame",
+      "imageInputs": [
+        {
+          "asset": "panel05Start",
+          "role": "first_frame",
+          "priority": "primary"
+        },
+        {
+          "asset": "panel05End",
+          "role": "last_frame",
+          "priority": "primary"
+        }
+      ],
+      "expectedChecks": [
+        "role first_frame present",
+        "role last_frame present",
+        "same Xiaoshou identity across start, middle, and end"
+      ]
+    },
+    {
+      "id": "video-X-panel01-naive-v1",
+      "entry": "omni_reference",
+      "model": "Apiflow/doubao-seedance-2-0-260128",
+      "seconds": 5,
+      "size": "1280x720",
+      "useAtSyntax": false,
+      "promptVariant": "xOmniNaive",
+      "imageInputs": [
+        {
+          "asset": "targetPanel01",
+          "role": "reference",
+          "priority": "primary"
+        },
+        {
+          "asset": "officialSource",
+          "role": "reference",
+          "priority": "identity"
+        },
+        {
+          "asset": "officialTurnaround",
+          "role": "reference",
+          "priority": "identity"
+        }
+      ],
+      "expectedChecks": [
+        "no @ assignments",
+        "all images logged with hashes",
+        "used only for H1/H2/H3/H4 mechanism diagnosis"
+      ]
+    },
+    {
+      "id": "video-X-panel01-tagged-v1",
+      "entry": "omni_reference",
+      "model": "Apiflow/doubao-seedance-2-0-260128",
+      "seconds": 5,
+      "size": "1280x720",
+      "useAtSyntax": true,
+      "promptVariant": "xOmniTagged",
+      "imageInputs": [
+        {
+          "asset": "targetPanel01",
+          "role": "reference",
+          "assignment": "@图1"
+        },
+        {
+          "asset": "officialSource",
+          "role": "reference",
+          "assignment": "@图2"
+        },
+        {
+          "asset": "officialTurnaround",
+          "role": "reference",
+          "assignment": "@图3"
+        }
+      ],
+      "expectedChecks": [
+        "@图1 assignment present",
+        "@图2 assignment present",
+        "@图3 assignment present",
+        "used only for H3 prompt assignment diagnosis"
+      ]
+    },
+    {
+      "id": "video-X-panel01-single-v1",
+      "entry": "first_frame",
+      "model": "Apiflow/doubao-seedance-2-0-260128",
+      "seconds": 5,
+      "size": "1280x720",
+      "useAtSyntax": false,
+      "promptVariant": "xFirstFrameSingle",
+      "imageInputs": [
+        {
+          "asset": "targetPanel01",
+          "role": "first_frame",
+          "priority": "primary"
+        }
+      ],
+      "expectedChecks": [
+        "one image only",
+        "no last_frame role",
+        "used only for single-frame baseline diagnosis"
+      ]
+    }
+  ],
+  "blockedBehavior": {
+    "missingLayerBW": "Block W run only; Y and X can continue.",
+    "missingLayerBY": "Block the affected Y run only; W and X can continue.",
+    "missingInputAsset": "Write blocked-run.json with missing path and do not call provider.",
+    "missingRoleManifest": "Auto-block first_last_frame run; it cannot count as Y path evidence."
+  }
+}

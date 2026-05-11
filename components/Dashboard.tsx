@@ -5,14 +5,16 @@ import { getAllSeriesProjects, createNewSeriesProject, saveSeriesProject, delete
 import { useAlert } from './GlobalAlert';
 import { useTheme } from '../contexts/ThemeContext';
 import { useNavigate } from 'react-router-dom';
-import qrCodeImg from '../images/qrcode.jpg';
-import wxQrImg from '../images/wx.jpg';
 import {
   useBackupTransfer,
   DEFAULT_BACKUP_TRANSFER_MESSAGES,
   globalBackupFileName,
 } from '../hooks/useBackupTransfer';
-import { DIRECTOR_HUB_URL } from '../constants/links';
+import { COMMUNITY_QR_ASSET_URL, OFFICIAL_WEBSITE_URL, SUPPORT_QR_ASSET_URL } from '../constants/brand';
+import {
+  getShowGenerationAuditHints,
+  setShowGenerationAuditHints,
+} from '../services/userPreferencesService';
 
 interface Props {
   onOpenProject: (project: ProjectState) => void;
@@ -36,6 +38,7 @@ const Dashboard: React.FC<Props> = ({ onOpenProject, onShowOnboarding, onShowMod
   const [assetToUse, setAssetToUse] = useState<AssetLibraryItem | null>(null);
   const [showLibraryModal, setShowLibraryModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [showAuditHints, setShowAuditHints] = useState(getShowGenerationAuditHints());
 
   const loadProjects = async () => {
     setIsLoading(true);
@@ -243,18 +246,18 @@ const Dashboard: React.FC<Props> = ({ onOpenProject, onShowOnboarding, onShowMod
         <section className="mb-8 border border-[var(--border-primary)] bg-[var(--bg-primary)] p-5 md:p-6">
           <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
             <div className="space-y-2">
-              <h2 className="text-sm md:text-base font-bold text-[var(--text-primary)] tracking-wide">DirectorHub 资源共创平台</h2>
+              <h2 className="text-sm md:text-base font-bold text-[var(--text-primary)] tracking-wide">Xima 资源共创平台</h2>
               <p className="text-xs text-[var(--text-tertiary)] leading-relaxed max-w-3xl">
-                DirectorHub 是一个面向创作者的资源共创平台。在这里你可以上传、下载并分享优质资源，与更多创作者协作成长。我们鼓励原创与高质量内容，对优秀作品提供平台额度补助。
+                Xima 资源共创平台面向创作者开放。在这里你可以上传、下载并分享优质资源，与更多创作者协作成长。我们鼓励原创与高质量内容，并持续提供可复用的工具与创作支持。
               </p>
             </div>
             <a
-              href={DIRECTOR_HUB_URL}
+              href={OFFICIAL_WEBSITE_URL}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center justify-center gap-2 px-4 py-3 border border-[var(--border-secondary)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors text-xs font-medium tracking-wide whitespace-nowrap"
             >
-              访问 DirectorHub
+              访问 Xima 官网
               <ExternalLink className="w-3.5 h-3.5" />
             </a>
           </div>
@@ -354,13 +357,13 @@ const Dashboard: React.FC<Props> = ({ onOpenProject, onShowOnboarding, onShowMod
               <div className="text-[10px] text-[var(--text-tertiary)] font-mono">扫码进入产品体验群</div>
               <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
                 <div>
-                  <img src={qrCodeImg} alt="交流群二维码" className="w-56 h-56 object-contain" />
+                  <img src={COMMUNITY_QR_ASSET_URL} alt="Xima 官方社群入口说明" className="w-56 h-56 object-contain" />
                 </div>
                 <div>
-                  <img src={wxQrImg} alt="备用微信群二维码" className="w-56 h-56 object-contain" />
+                  <img src={SUPPORT_QR_ASSET_URL} alt="Xima 客服与备用入口说明" className="w-56 h-56 object-contain" />
                 </div>
               </div>
-              <div className="text-[10px] text-[var(--text-muted)] font-mono">二维码有效期请以实际为准</div>
+              <div className="text-[10px] text-[var(--text-muted)] font-mono">正式二维码资源待补，当前请先访问官网获取最新入口</div>
             </div>
           </div>
         </div>
@@ -392,6 +395,27 @@ const Dashboard: React.FC<Props> = ({ onOpenProject, onShowOnboarding, onShowMod
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <label className="p-4 border border-[var(--border-primary)] bg-[var(--bg-primary)] hover:bg-[var(--bg-secondary)] transition-colors text-left md:col-span-2 flex items-start gap-3 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={showAuditHints}
+                  onChange={(event) => {
+                    const nextValue = event.target.checked;
+                    setShowAuditHints(nextValue);
+                    setShowGenerationAuditHints(nextValue);
+                  }}
+                  className="mt-1 h-4 w-4 accent-[var(--accent)]"
+                />
+                <span className="min-w-0">
+                  <span className="block text-[var(--text-primary)] text-sm font-bold">
+                    显示生成审计提示
+                  </span>
+                  <span className="block text-[10px] text-[var(--text-tertiary)] font-mono mt-2">
+                    关闭后隐藏主流程里的生成前检查入口和非阻断提示；后台 metadata、manifest 和产物验收记录仍会保留。
+                  </span>
+                </span>
+              </label>
+
               {onShowModelConfig && (
                 <button
                   onClick={() => {

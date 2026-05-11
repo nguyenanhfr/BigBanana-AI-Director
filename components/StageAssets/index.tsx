@@ -18,6 +18,7 @@ import SceneCard from './SceneCard';
 import PropCard from './PropCard';
 import WardrobeModal from './WardrobeModal';
 import TurnaroundModal from './TurnaroundModal';
+import CastingPackReviewModal from './CastingPackReviewModal';
 import { useAlert } from '../GlobalAlert';
 import { getAllAssetLibraryItems, saveAssetToLibrary, deleteAssetFromLibrary } from '../../services/storageService';
 import { applyLibraryItemToProject, createLibraryItemFromCharacter, createLibraryItemFromScene, createLibraryItemFromProp, cloneCharacterForProject } from '../../services/assetLibraryService';
@@ -28,6 +29,28 @@ import CharacterLibraryPickerModal from './CharacterLibraryPicker';
 import ProjectAssetPicker from './ProjectAssetPicker';
 import { loadSeriesProject } from '../../services/storageService';
 import { SeriesProject } from '../../types';
+import {
+  assessCharacterCastingUploadMetadata,
+  buildInitialCharacterCastingData,
+} from '../../services/characterCastingService';
+import {
+  buildOfficialPackFromCharacterTurnaround,
+  buildDefaultOfficialPackChecklist,
+  getCharacterApprovedTurnaroundImage,
+  hasCharacterOfficialPackGeneratedEvidence,
+} from '../../services/characterCastingPackService';
+import {
+  confirmIdentityShapeGuardVersion,
+  editIdentityShapeGuardVersion,
+  ensureCharacterIdentityShapeGuardDraft,
+} from '../../services/characterConsistencyService';
+import { generateCharacterCastingConfigFromImage } from '../../services/characterCastingConfigService';
+import { deriveBrowserSourceTurnaroundSheetImage } from '../../services/browserSourcePackService';
+import {
+  buildAssetImageAuditSnapshot,
+  buildGenerationAuditSummary,
+  prepareAssetImageGenerationRequest,
+} from '../../services/generationAuditService';
 
 interface Props {
   project: ProjectState;
@@ -53,6 +76,28 @@ const StageAssets: React.FC<Props> = ({ project, updateProject, onApiKeyError, o
   const [showSceneLibraryPicker, setShowSceneLibraryPicker] = useState(false);
   const [showPropLibraryPicker, setShowPropLibraryPicker] = useState(false);
   const [pickerProject, setPickerProject] = useState<SeriesProject | null>(null);
+  const [castingModalCharId, setCastingModalCharId] = useState<string | null>(null);
+  const [selectedCastingCandidateId, setSelectedCastingCandidateId] = useState<string | null>(null);
+  const [isCastingModalBusy, setIsCastingModalBusy] = useState(false);
+  const [assetAuditDetail, setAssetAuditDetail] = useState<{
+    title: string;
+    panelTitle: '资产来源' | '生成记录';
+    summary?: {
+      auditSnapshotId: string;
+      target: string;
+      status: string;
+      modelId?: string;
+      identityReference: string;
+      frameRoute: string;
+      renderer: string;
+      promptLength: number;
+      referenceSourceAssetIds: string[];
+      droppedReferenceSourceAssetIds: string[];
+      riskNotes: string[];
+    };
+    fallbackLines?: string[];
+    emptyRecordCopy?: string;
+  } | null>(null);
 
   const loadPickerProject = async (): Promise<SeriesProject | null> => {
     if (!project.projectId) return null;
@@ -310,7 +355,46 @@ const StageAssets: React.FC<Props> = ({ project, updateProject, onApiKeyError, o
     return true;
   };
 
+  const setCharacterCasting = (
+    scriptData: NonNullable<ProjectState['scriptData']>,
+    charId: string,
+    updater: (character: Character) => Character['casting']
+  ): boolean => {
+    const target = scriptData.characters.find(c => compareIds(c.id, charId));
+    if (!target) return false;
+    target.casting = updater(target);
+    return true;
+  };
+
+  const loadImageDimensions = (imageUrl: string): Promise<{ width: number; height: number }> =>
+    new Promise((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve({ width: image.width, height: image.height });
+      image.onerror = () => reject(new Error('无法读取图片尺寸'));
+      image.src = imageUrl;
+    });
+
   const shapeReferenceStyleInstruction = `\n\nREFERENCE RULES: Use provided reference image ONLY for shape/silhouette/proportions/composition anchors. Do NOT copy the reference image's color grading, texture treatment, lighting style, or rendering medium.\nSTYLE LOCK: Final output MUST match the current project visual style (${visualStyle}).`;
+
+  const openAssetAuditDetail = (
+    title: string,
+    summary?: NonNullable<typeof assetAuditDetail>['summary'],
+    fallbackLines: string[] = [],
+    panelTitle: '资产来源' | '生成记录' = '资产来源',
+    emptyRecordCopy?: string
+  ) => {
+    setAssetAuditDetail({
+      title,
+      summary,
+      fallbackLines,
+      panelTitle,
+      emptyRecordCopy: emptyRecordCopy || (
+        panelTitle === '资产来源'
+          ? '该资产不是由本次生成请求产生，因此没有生成记录。'
+          : '该内容还没有可追溯的生成记录。'
+      ),
+    });
+  };
 
   /**
    * 生成资源（角色或场景）
@@ -441,19 +525,51 @@ const StageAssets: React.FC<Props> = ({ project, updateProject, onApiKeyError, o
         : type === 'character'
           ? characterReferenceImages
           : [];
+      const referencePackType = shapeReferenceImage
+        ? 'shape'
+        : type === 'character'
+          ? 'character'
+          : 'scene';
+      const selectedReferences = referenceImagesForGeneration.map((image, index) => ({
+          id: `${type}:${id}:reference:${index}`,
+          role: type,
+          sourceAssetId: `${type}:${id}:${shapeReferenceImage ? 'shape' : 'reference'}:${index}`,
+          image,
+          authority: shapeReferenceImage ? 'shape-reference' : `${type}-reference`,
+          selected: true,
+        }));
+      const preparedAssetRequest = prepareAssetImageGenerationRequest({
+        payload: {
+          prompt: enhancedPrompt,
+          negativePrompt,
+          modelId: getActiveImageModel()?.id || 'unknown',
+          aspectRatio,
+          assetType: type,
+          assetId: id,
+          referencePackType,
+          referenceImages: referenceImagesForGeneration,
+        },
+        audit: {
+          visualStyle,
+          selectedReferences,
+        fixedRules: type === 'scene'
+          ? ['pure environment / no people']
+          : type === 'character'
+            ? ['character identity lock when references are available']
+            : undefined,
+        },
+      });
       const imageUrl = await generateImage(
-        enhancedPrompt,
-        referenceImagesForGeneration,
-        aspectRatio,
+        preparedAssetRequest.payload.prompt,
+        preparedAssetRequest.payload.referenceImages,
+        preparedAssetRequest.payload.aspectRatio,
         false,
         type === 'character' && !shapeReferenceImage ? characterHasTurnaroundReference : false,
-        negativePrompt,
-        shapeReferenceImage
-          ? { referencePackType: 'shape' }
-          : type === 'character'
-            ? { referencePackType: 'character' }
-            : { referencePackType: 'scene' }
+        preparedAssetRequest.payload.negativePrompt,
+        { referencePackType: preparedAssetRequest.payload.referencePackType }
       );
+      const assetAudit = preparedAssetRequest.audit;
+      const assetAuditSummary = buildGenerationAuditSummary(assetAudit);
 
       // 更新状态
       updateProject(prev => {
@@ -464,12 +580,14 @@ const StageAssets: React.FC<Props> = ({ project, updateProject, onApiKeyError, o
           if (c) {
             c.referenceImage = imageUrl;
             c.status = 'completed';
+            c.generationAudit = assetAuditSummary;
           }
         } else {
           const s = newData.scenes.find(s => compareIds(s.id, id));
           if (s) {
             s.referenceImage = imageUrl;
             s.status = 'completed';
+            s.generationAudit = assetAuditSummary;
           }
         }
         return { ...prev, scriptData: newData };
@@ -520,38 +638,311 @@ const StageAssets: React.FC<Props> = ({ project, updateProject, onApiKeyError, o
   };
 
   const executeBatchGenerate = async (targetItems: any[], type: 'character' | 'scene') => {
+    if (targetItems.length === 0) return;
     setBatchProgress({ current: 0, total: targetItems.length });
 
-    for (let i = 0; i < targetItems.length; i++) {
-      if (i > 0) await delay(DEFAULTS.batchGenerateDelay);
-      
-      await handleGenerateAsset(type, targetItems[i].id);
-      setBatchProgress({ current: i + 1, total: targetItems.length });
-    }
+    try {
+      for (let i = 0; i < targetItems.length; i++) {
+        if (i > 0) await delay(DEFAULTS.batchGenerateDelay);
 
-    setBatchProgress(null);
+        await handleGenerateAsset(type, targetItems[i].id);
+        setBatchProgress({ current: i + 1, total: targetItems.length });
+      }
+    } finally {
+      setBatchProgress(null);
+    }
   };
 
   /**
-   * 上传角色图片
+   * 上传角色标准图
    */
   const handleUploadCharacterImage = async (charId: string, file: File) => {
     try {
       const base64 = await handleImageUpload(file);
+      const dimensions = await loadImageDimensions(base64).catch(() => ({ width: undefined, height: undefined }));
+      const assessmentResult = assessCharacterCastingUploadMetadata({
+        name: file.name,
+        size: file.size,
+        width: dimensions.width,
+        height: dimensions.height,
+      });
 
       updateProject((prev) => {
         if (!prev.scriptData) return prev;
         const newData = cloneScriptData(prev.scriptData);
-        const char = newData.characters.find(c => compareIds(c.id, charId));
-        if (char) {
-          char.referenceImage = base64;
-          char.status = 'completed';
-        }
+        setCharacterCasting(newData, charId, (char) => ({
+          ...buildInitialCharacterCastingData(base64, assessmentResult.assessment),
+          canonicalImage: char.casting?.canonicalImage,
+          canonicalPrompt: char.casting?.canonicalPrompt,
+          styleSummary: char.casting?.styleSummary,
+          officialPack: {
+            id: `pack-${charId}-${Date.now()}`,
+            status: assessmentResult.assessment === 'rejected' ? 'failed' : 'review',
+            sourceImage: base64,
+            fidelityChecklist: buildDefaultOfficialPackChecklist(char.name),
+            version: (char.casting?.officialPack?.version || 0) + 1,
+          },
+          version: char.casting?.version || 0,
+        }));
         return { ...prev, scriptData: newData };
       });
+
+      if (assessmentResult.assessment === 'rejected') {
+        setCastingModalCharId(null);
+        setSelectedCastingCandidateId(null);
+        showAlert(`该图片不建议直接作为角色定妆标准：${assessmentResult.reason}`, { type: 'warning' });
+        return;
+      }
+
+      setCastingModalCharId(charId);
+
+      const character = project.scriptData?.characters.find(c => compareIds(c.id, charId));
+      if (!character) {
+        setCastingModalCharId(null);
+        showAlert('找不到角色信息，无法生成标准图候选。', { type: 'warning' });
+        return;
+      }
+
+      setIsCastingModalBusy(true);
+
+      try {
+        const castingConfig = await generateCharacterCastingConfigFromImage({
+          character,
+          sourceImage: base64,
+          visualStyle,
+          language,
+          model: shotPromptModel,
+        });
+        const castingAuditSummary = buildGenerationAuditSummary(buildAssetImageAuditSnapshot({
+          assetType: 'official-pack',
+          assetId: charId,
+          prompt: [
+            castingConfig.canonicalPrompt,
+            castingConfig.visualPrompt,
+            castingConfig.styleSummary,
+          ].filter(Boolean).join('\n'),
+          negativePrompt: castingConfig.negativePrompt,
+          modelId: shotPromptModel,
+          visualStyle,
+          aspectRatio,
+          referencePackType: 'official-upload',
+          selectedReferences: [{
+            id: `official-pack:${charId}:source`,
+            role: 'character',
+            sourceAssetId: `character:${charId}:official-upload`,
+            image: base64,
+            authority: 'uploaded-official-source',
+            selected: true,
+            criticalIdentity: true,
+          }],
+          fixedRules: ['casting upload metadata assessment', 'canonical prompt extraction'],
+        }));
+        updateProject((prev) => {
+          if (!prev.scriptData) return prev;
+          const newData = cloneScriptData(prev.scriptData);
+          const target = newData.characters.find(c => compareIds(c.id, charId));
+          if (!target) return prev;
+          target.promptVersions = updatePromptWithVersion(
+            target.visualPrompt,
+            castingConfig.visualPrompt,
+            target.promptVersions,
+            'ai-generated',
+            'Generate character casting config from uploaded image'
+          );
+          target.visualPrompt = castingConfig.visualPrompt || target.visualPrompt;
+          target.coreFeatures = castingConfig.coreFeatures || target.coreFeatures;
+          target.negativePrompt = castingConfig.negativePrompt || target.negativePrompt;
+          target.referenceImage = base64;
+          target.status = 'completed';
+          const officialPack = buildOfficialPackFromCharacterTurnaround({
+            character: {
+              ...target,
+              casting: {
+                ...(target.casting || {}),
+                sourceImage: base64,
+                canonicalPrompt: castingConfig.canonicalPrompt,
+                styleSummary: castingConfig.styleSummary,
+              },
+            },
+            sourceImage: base64,
+            idFactory: () => generateId('pack'),
+          });
+          target.casting = {
+            sourceImage: base64,
+            sourceType: assessmentResult.assessment === 'needs-repair' ? 'repairable-upload' : 'official-upload',
+            assessment: assessmentResult.assessment,
+            canonicalImage: undefined,
+            canonicalPrompt: castingConfig.canonicalPrompt || officialPack?.identityPrompt,
+            styleSummary: castingConfig.styleSummary,
+            status: officialPack ? 'pack-review' : 'pack-ready',
+            repairCandidates: [],
+            officialPack: officialPack || {
+              id: `pack-${charId}-${Date.now()}`,
+              status: 'review',
+              sourceImage: base64,
+              fidelityChecklist: buildDefaultOfficialPackChecklist(target.name),
+              version: (target.casting?.officialPack?.version || 0) + 1,
+            },
+            version: 1,
+          };
+          if (target.casting.officialPack) {
+            target.casting.officialPack.generationAudit = castingAuditSummary;
+          }
+          return { ...prev, scriptData: newData };
+        });
+
+        setSelectedCastingCandidateId(null);
+        if (getCharacterApprovedTurnaroundImage(character)) {
+          setCastingModalCharId(charId);
+          showAlert('已用角色定妆图组生成待验收资产，请验收后锁定。', { type: 'success' });
+        } else {
+          setCastingModalCharId(null);
+          setTurnaroundCharId(charId);
+          showAlert('已保存角色标准图，请先生成并验收角色定妆。', { type: 'success' });
+        }
+      } catch (e: any) {
+        console.error('角色标准图解析失败:', e);
+        updateProject((prev) => {
+          if (!prev.scriptData) return prev;
+          const newData = cloneScriptData(prev.scriptData);
+          setCharacterCasting(newData, charId, (char) => ({
+            ...(char.casting || buildInitialCharacterCastingData(base64, assessmentResult.assessment)),
+            sourceImage: base64,
+            status: 'pack-failed',
+            officialPack: {
+              ...(char.casting?.officialPack || {
+                id: `pack-${charId}-${Date.now()}`,
+                sourceImage: base64,
+                fidelityChecklist: buildDefaultOfficialPackChecklist(char.name),
+                version: 1,
+              }),
+              status: 'failed',
+              sourceImage: base64,
+            },
+            version: (char.casting?.version || 0) + 1,
+          }));
+          return { ...prev, scriptData: newData };
+        });
+        if (onApiKeyError && onApiKeyError(e)) return;
+        showAlert(`角色标准图解析失败: ${e.message}`, { type: 'error' });
+      } finally {
+        setIsCastingModalBusy(false);
+      }
     } catch (e: any) {
       showAlert(e.message, { type: 'error' });
     }
+  };
+
+  const handleOpenCastingFlow = (charId: string) => {
+    const character = project.scriptData?.characters.find(c => compareIds(c.id, charId));
+    if (!character?.casting) return;
+
+    if (!getCharacterApprovedTurnaroundImage(character)) {
+      setTurnaroundCharId(charId);
+      showAlert('请先完成并验收通过角色定妆。', { type: 'warning' });
+      return;
+    }
+
+    if (!character.casting.officialPack?.turnaroundSheetImage) {
+      updateProject((prev) => {
+        if (!prev.scriptData) return prev;
+        const newData = cloneScriptData(prev.scriptData);
+        const target = newData.characters.find(c => compareIds(c.id, charId));
+        if (!target?.casting) return prev;
+        const officialPack = buildOfficialPackFromCharacterTurnaround({
+          character: target,
+          idFactory: () => generateId('pack'),
+        });
+        if (!officialPack) return prev;
+        target.casting = {
+          ...target.casting,
+          status: 'pack-review',
+          officialPack,
+          version: (target.casting.version || 0) + 1,
+        };
+        return { ...prev, scriptData: newData };
+      });
+    }
+
+    setCastingModalCharId(charId);
+    setSelectedCastingCandidateId(character.casting.repairCandidates?.[0]?.id || null);
+  };
+
+  const handleConfirmCharacterCasting = (charId: string) => {
+    const character = project.scriptData?.characters.find(c => compareIds(c.id, charId));
+    if (!character?.casting) return;
+
+    const approvedTurnaroundImage = getCharacterApprovedTurnaroundImage(character);
+    const approvedImage = character.casting.officialPack?.turnaroundSheetImage || approvedTurnaroundImage;
+
+    if (!approvedTurnaroundImage || !approvedImage) {
+      setTurnaroundCharId(charId);
+      showAlert('当前没有已验收通过的角色定妆，请先完成并通过定妆验收。', { type: 'warning' });
+      return;
+    }
+
+    const sourceImage =
+      character.casting.officialPack?.sourceImage ||
+      character.casting.sourceImage ||
+      character.referenceImage;
+
+    if (!sourceImage) {
+      showAlert('当前缺少角色标准图，无法验收角色定妆。', { type: 'warning' });
+      return;
+    }
+
+    if (approvedImage === sourceImage) {
+      showAlert('不能把上传源图直接当作已生成的角色定妆，请先生成并验收定妆视觉资产。', { type: 'warning' });
+      return;
+    }
+
+    updateProject((prev) => {
+      if (!prev.scriptData) return prev;
+      const newData = cloneScriptData(prev.scriptData);
+      const char = newData.characters.find(c => compareIds(c.id, charId));
+      if (!char) return prev;
+
+      char.casting = {
+        ...char.casting,
+        canonicalImage: approvedImage,
+        status: 'pack-approved',
+        officialPack: {
+          ...(char.casting?.officialPack || {
+            id: `pack-${charId}-${Date.now()}`,
+            sourceImage: approvedImage,
+            fidelityChecklist: buildDefaultOfficialPackChecklist(char.name),
+            version: 1,
+          }),
+          status: 'approved',
+          sourceImage: char.casting?.officialPack?.sourceImage || char.casting?.sourceImage || char.referenceImage || approvedImage,
+          turnaroundSheetImage: approvedImage,
+          generationMode: char.casting?.officialPack?.generationMode || 'turnaround-derived',
+          heroImage: char.casting?.officialPack?.heroImage || approvedImage,
+          turnaroundImage: char.casting?.officialPack?.turnaroundImage || approvedImage,
+          faceCloseupImage: char.casting?.officialPack?.faceCloseupImage || approvedImage,
+          silhouetteImage: char.casting?.officialPack?.silhouetteImage || approvedImage,
+          fidelityChecklist: (char.casting?.officialPack?.fidelityChecklist?.length
+            ? char.casting.officialPack.fidelityChecklist
+            : buildDefaultOfficialPackChecklist(char.name)
+          ).map((item) => ({ ...item, status: item.status === 'fail' ? item.status : 'pass' })),
+          generationAudit: char.casting?.officialPack?.generationAudit || char.turnaround?.generationAudit,
+          approvedAt: Date.now(),
+          version: (char.casting?.officialPack?.version || 0) + 1,
+        },
+        version: (char.casting?.version || 0) + 1,
+      };
+      if (!hasCharacterOfficialPackGeneratedEvidence(char)) return prev;
+      Object.assign(char, ensureCharacterIdentityShapeGuardDraft(char));
+      char.referenceImage = approvedImage;
+      char.status = 'completed';
+
+      return { ...prev, scriptData: newData };
+    });
+
+    setCastingModalCharId(null);
+    setSelectedCastingCandidateId(null);
+    setIsCastingModalBusy(false);
+    showAlert('已确认角色定妆标准，后续生成将优先锁定角色身份和风格。', { type: 'success' });
   };
 
   /**
@@ -1070,18 +1461,46 @@ const StageAssets: React.FC<Props> = ({ project, updateProject, onApiKeyError, o
       if (shapeReferenceImage) {
         prompt += shapeReferenceStyleInstruction;
       }
+      const propReferencePackType = shapeReferenceImage ? 'shape' : 'prop';
+      const selectedPropReferences = shapeReferenceImage
+        ? [{
+              id: `prop:${propId}:shape`,
+              role: 'prop',
+              sourceAssetId: `prop:${propId}:shape:0`,
+              image: shapeReferenceImage,
+              authority: 'shape-reference',
+              selected: true,
+            }]
+        : [];
+      const preparedPropRequest = prepareAssetImageGenerationRequest({
+        payload: {
+          prompt,
+          negativePrompt,
+          modelId: getActiveImageModel()?.id || 'unknown',
+          aspectRatio,
+          assetType: 'prop',
+          assetId: propId,
+          referencePackType: propReferencePackType,
+          referenceImages: shapeReferenceImage ? [shapeReferenceImage] : [],
+        },
+        audit: {
+          visualStyle,
+          selectedReferences: selectedPropReferences,
+          fixedRules: ['object-only clean background'],
+        },
+      });
 
       const imageUrl = await generateImage(
-        prompt,
-        shapeReferenceImage ? [shapeReferenceImage] : [],
-        aspectRatio,
+        preparedPropRequest.payload.prompt,
+        preparedPropRequest.payload.referenceImages,
+        preparedPropRequest.payload.aspectRatio,
         false,
         false,
-        negativePrompt,
-        shapeReferenceImage
-          ? { referencePackType: 'shape' }
-          : { referencePackType: 'prop' }
+        preparedPropRequest.payload.negativePrompt,
+        { referencePackType: preparedPropRequest.payload.referencePackType }
       );
+      const propAudit = preparedPropRequest.audit;
+      const propAuditSummary = buildGenerationAuditSummary(propAudit);
 
       // 更新状态
       updateProject(prev => {
@@ -1091,6 +1510,7 @@ const StageAssets: React.FC<Props> = ({ project, updateProject, onApiKeyError, o
         if (updated) {
           updated.referenceImage = imageUrl;
           updated.status = 'completed';
+          updated.generationAudit = propAuditSummary;
           if (!updated.visualPrompt) {
             updated.promptVersions = updatePromptWithVersion(
               updated.visualPrompt,
@@ -1223,15 +1643,18 @@ const StageAssets: React.FC<Props> = ({ project, updateProject, onApiKeyError, o
   };
 
   const executeBatchGenerateProps = async (targetItems: Prop[]) => {
+    if (targetItems.length === 0) return;
     setBatchProgress({ current: 0, total: targetItems.length });
 
-    for (let i = 0; i < targetItems.length; i++) {
-      if (i > 0) await delay(DEFAULTS.batchGenerateDelay);
-      await handleGeneratePropAsset(targetItems[i].id);
-      setBatchProgress({ current: i + 1, total: targetItems.length });
+    try {
+      for (let i = 0; i < targetItems.length; i++) {
+        if (i > 0) await delay(DEFAULTS.batchGenerateDelay);
+        await handleGeneratePropAsset(targetItems[i].id);
+        setBatchProgress({ current: i + 1, total: targetItems.length });
+      }
+    } finally {
+      setBatchProgress(null);
     }
-
-    setBatchProgress(null);
   };
 
   /**
@@ -1435,13 +1858,43 @@ const StageAssets: React.FC<Props> = ({ project, updateProject, onApiKeyError, o
     });
 
     try {
-      const imageUrl = await generateCharacterTurnaroundImage(
+      const sourceDerivedImageUrl = char.referenceImage
+        ? await deriveBrowserSourceTurnaroundSheetImage(char.referenceImage)
+        : undefined;
+      const generationMode = sourceDerivedImageUrl ? 'source-derived' : 'ai-generated';
+      const imageUrl = sourceDerivedImageUrl || await generateCharacterTurnaroundImage(
         char,
         panels,
         visualStyle,
         char.referenceImage,
         project.scriptData?.artDirection
       );
+      const turnaroundAuditSummary = buildGenerationAuditSummary(buildAssetImageAuditSnapshot({
+        assetType: 'turnaround',
+        assetId: charId,
+        prompt: panels
+          .map((panel) => `${panel.index + 1}. ${panel.viewAngle} / ${panel.shotSize}: ${panel.description}`)
+          .join('\n'),
+        modelId: sourceDerivedImageUrl ? 'browser-source-derived' : (getActiveImageModel()?.id || 'unknown'),
+        visualStyle,
+        aspectRatio: '1:1',
+        referencePackType: sourceDerivedImageUrl ? 'source-derived' : 'character-turnaround',
+        selectedReferences: char.referenceImage
+          ? [{
+              id: `turnaround:${charId}:source`,
+              role: 'character',
+              sourceAssetId: `character:${charId}:turnaround-source`,
+              image: char.referenceImage,
+              authority: sourceDerivedImageUrl ? 'source-derived' : 'character-reference',
+              selected: true,
+              criticalIdentity: true,
+            }]
+          : [],
+        fixedRules: [
+          sourceDerivedImageUrl ? 'source-derived turnaround sheet' : 'character turnaround sheet generation',
+          'nine view consistency',
+        ],
+      }));
 
       // 更新状态为 completed
       updateProject((prev) => {
@@ -1451,6 +1904,9 @@ const StageAssets: React.FC<Props> = ({ project, updateProject, onApiKeyError, o
         if (c && c.turnaround) {
           c.turnaround.imageUrl = imageUrl;
           c.turnaround.status = 'completed';
+          c.turnaround.generationMode = generationMode;
+          c.turnaround.reviewStatus = 'pending';
+          c.turnaround.generationAudit = turnaroundAuditSummary;
         }
         return { ...prev, scriptData: newData };
       });
@@ -1480,9 +1936,86 @@ const StageAssets: React.FC<Props> = ({ project, updateProject, onApiKeyError, o
       const c = newData.characters.find(c => compareIds(c.id, charId));
       if (c && c.turnaround && c.turnaround.panels[index]) {
         c.turnaround.panels[index] = { ...c.turnaround.panels[index], ...updates };
+        c.turnaround.reviewStatus = 'pending';
       }
       return { ...prev, scriptData: newData };
     });
+  };
+
+  const handleReviewTurnaround = (charId: string, reviewStatus: 'approved' | 'rejected') => {
+    updateProject((prev) => {
+      if (!prev.scriptData) return prev;
+      const newData = cloneScriptData(prev.scriptData);
+      const c = newData.characters.find(c => compareIds(c.id, charId));
+      if (c?.turnaround?.status === 'completed' && c.turnaround.imageUrl) {
+        c.turnaround.reviewStatus = reviewStatus;
+        if (reviewStatus === 'approved') {
+          if (c.casting?.officialPack?.status !== 'approved') {
+            const officialPack = buildOfficialPackFromCharacterTurnaround({
+              character: c,
+              idFactory: () => generateId('pack'),
+            });
+            if (officialPack) {
+              c.casting = {
+                ...(c.casting || {}),
+                status: 'pack-review',
+                officialPack,
+                version: (c.casting?.version || 0) + 1,
+              };
+            }
+          }
+          Object.assign(c, ensureCharacterIdentityShapeGuardDraft(c));
+        }
+      }
+      return { ...prev, scriptData: newData };
+    });
+
+    showAlert(
+      reviewStatus === 'approved'
+        ? '角色定妆已验收通过，可以进入形体守卫确认。'
+        : '角色定妆已退回，请重新生成或调整后再验收。',
+      { type: reviewStatus === 'approved' ? 'success' : 'warning' }
+    );
+  };
+
+  const handleConfirmIdentityShapeGuard = (charId: string, version: number) => {
+    updateProject((prev) => {
+      if (!prev.scriptData) return prev;
+      const newData = cloneScriptData(prev.scriptData);
+      const c = newData.characters.find(c => compareIds(c.id, charId));
+      if (!c) return prev;
+
+      Object.assign(c, ensureCharacterIdentityShapeGuardDraft(c));
+      Object.assign(c, confirmIdentityShapeGuardVersion(c, version, {
+        note: 'Confirmed from character casting review.',
+      }));
+
+      return { ...prev, scriptData: newData };
+    });
+    showAlert('形体守卫已确认，后续分镜、关键帧和视频会复用该版本。', { type: 'success' });
+  };
+
+  const handleSaveIdentityShapeGuardEdit = (
+    charId: string,
+    input: { summary: string; mustPreserve: string[]; mustAvoid: string[] }
+  ) => {
+    updateProject((prev) => {
+      if (!prev.scriptData) return prev;
+      const newData = cloneScriptData(prev.scriptData);
+      const c = newData.characters.find(c => compareIds(c.id, charId));
+      if (!c) return prev;
+
+      Object.assign(c, ensureCharacterIdentityShapeGuardDraft(c));
+      Object.assign(c, editIdentityShapeGuardVersion(c, {
+        summary: input.summary,
+        mustPreserve: input.mustPreserve,
+        mustAvoid: input.mustAvoid,
+        note: 'Edited from character casting review.',
+      }));
+
+      return { ...prev, scriptData: newData };
+    });
+    showAlert('形体守卫编辑已保存为新版本，后续生成会优先复用该版本。', { type: 'success' });
   };
 
   /**
@@ -1547,6 +2080,90 @@ const StageAssets: React.FC<Props> = ({ project, updateProject, onApiKeyError, o
         onClose={() => setPreviewImage(null)} 
       />
 
+      {assetAuditDetail && (
+        <div
+          className={STYLES.modalOverlay}
+          onClick={() => setAssetAuditDetail(null)}
+        >
+          <div
+            className="bg-[var(--bg-elevated)] border border-[var(--border-secondary)] rounded-xl max-w-lg w-full max-h-[80vh] overflow-hidden shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className={STYLES.modalHeader}>
+              <div>
+                <div className="text-sm font-bold text-[var(--text-primary)]">{assetAuditDetail.panelTitle}</div>
+                <div className="text-[10px] text-[var(--text-tertiary)] font-mono uppercase tracking-widest">
+                  {assetAuditDetail.title}
+                </div>
+              </div>
+              <button
+                onClick={() => setAssetAuditDetail(null)}
+                className="p-2 text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] rounded"
+                title="关闭"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4 overflow-y-auto max-h-[65vh]">
+              {assetAuditDetail.fallbackLines?.length ? (
+                <div className="rounded border border-[var(--border-primary)] bg-[var(--bg-base)] p-3">
+                  <div className="text-[10px] font-bold uppercase tracking-widest text-[var(--text-secondary)] mb-2">
+                    {assetAuditDetail.panelTitle === '资产来源' ? '资产来源' : '审核状态'}
+                  </div>
+                  <div className="space-y-1 text-[11px] text-[var(--text-secondary)]">
+                    {assetAuditDetail.fallbackLines.map((line) => (
+                      <div key={line}>{line}</div>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+              {assetAuditDetail.summary ? (
+                <>
+                  <div className="text-[10px] font-bold uppercase tracking-widest text-[var(--text-secondary)]">生成记录</div>
+                  <div className="grid grid-cols-2 gap-2 text-[10px]">
+                    <div className="rounded border border-[var(--border-primary)] bg-[var(--bg-base)] p-2">
+                      <div className="text-[var(--text-muted)]">结果状态</div>
+                      <div className="font-bold text-[var(--text-secondary)]">{assetAuditDetail.summary.status}</div>
+                    </div>
+                    <div className="rounded border border-[var(--border-primary)] bg-[var(--bg-base)] p-2">
+                      <div className="text-[var(--text-muted)]">模型</div>
+                      <div className="font-bold text-[var(--text-secondary)]">{assetAuditDetail.summary.modelId || 'unknown'}</div>
+                    </div>
+                    <div className="rounded border border-[var(--border-primary)] bg-[var(--bg-base)] p-2">
+                      <div className="text-[var(--text-muted)]">参考图</div>
+                      <div className="font-bold text-[var(--text-secondary)]">{assetAuditDetail.summary.referenceSourceAssetIds.length}</div>
+                    </div>
+                    <div className="rounded border border-[var(--border-primary)] bg-[var(--bg-base)] p-2">
+                      <div className="text-[var(--text-muted)]">Prompt 长度</div>
+                      <div className="font-bold text-[var(--text-secondary)]">{assetAuditDetail.summary.promptLength}</div>
+                    </div>
+                  </div>
+                  <div className="space-y-2 text-[11px] text-[var(--text-secondary)]">
+                    <div>生成记录 ID: <span className="font-mono text-[var(--text-tertiary)]">{assetAuditDetail.summary.auditSnapshotId}</span></div>
+                    <div>身份参考：{assetAuditDetail.summary.identityReference}</div>
+                    <div>渲染器：{assetAuditDetail.summary.renderer}</div>
+                  </div>
+                  {assetAuditDetail.summary.riskNotes.length > 0 && (
+                    <div className="rounded border border-[var(--warning-border)] bg-[var(--warning-bg)] p-3">
+                      <div className="text-[10px] font-bold uppercase tracking-widest text-[var(--warning-text)] mb-2">风险提示</div>
+                      <ul className="space-y-1 text-[11px] text-[var(--warning-text)]">
+                        {assetAuditDetail.summary.riskNotes.map((note, index) => (
+                          <li key={`${note}-${index}`}>{note}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="rounded border border-[var(--border-primary)] bg-[var(--bg-base)] p-3 text-[11px] text-[var(--text-secondary)]">
+                  {assetAuditDetail.emptyRecordCopy}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Global Progress Overlay */}
       {batchProgress && (
         <div className="absolute inset-0 z-50 bg-[var(--bg-base)]/80 flex flex-col items-center justify-center backdrop-blur-md animate-in fade-in">
@@ -1589,7 +2206,39 @@ const StageAssets: React.FC<Props> = ({ project, updateProject, onApiKeyError, o
             onUpdatePanel={handleUpdateTurnaroundPanel}
             onRegenerate={handleRegenerateTurnaround}
             onRegenerateImage={handleRegenerateTurnaroundImage}
+            onReview={handleReviewTurnaround}
+            onConfirmIdentityShapeGuard={handleConfirmIdentityShapeGuard}
+            onSaveIdentityShapeGuard={handleSaveIdentityShapeGuardEdit}
+            onOpenAudit={() => openAssetAuditDetail(
+              `${turnaroundChar.name} / 角色定妆`,
+              turnaroundChar.turnaround?.generationAudit,
+              [
+                `审核状态：${turnaroundChar.turnaround?.reviewStatus || '待审核'}`,
+                `生成模式：${turnaroundChar.turnaround?.generationMode || 'unknown'}`,
+              ],
+              '生成记录',
+              '这张角色定妆图还没有可追溯的生成记录。'
+            )}
             onImageClick={setPreviewImage}
+          />
+        ) : null;
+      })()}
+
+      {/* Character Casting Modal */}
+      {castingModalCharId && (() => {
+        const castingChar = project.scriptData?.characters.find(c => compareIds(c.id, castingModalCharId));
+        return castingChar?.casting ? (
+          <CastingPackReviewModal
+            character={castingChar}
+            isBusy={isCastingModalBusy}
+            selectedCandidateId={selectedCastingCandidateId}
+            onSelectCandidate={setSelectedCastingCandidateId}
+            onConfirm={() => handleConfirmCharacterCasting(castingChar.id)}
+            onClose={() => {
+              if (isCastingModalBusy) return;
+              setCastingModalCharId(null);
+              setSelectedCastingCandidateId(null);
+            }}
           />
         ) : null;
       })()}
@@ -1863,6 +2512,16 @@ const StageAssets: React.FC<Props> = ({ project, updateProject, onApiKeyError, o
                 onPromptSave={(newPrompt) => handleSaveCharacterPrompt(char.id, newPrompt)}
                 onOpenWardrobe={() => setSelectedCharId(char.id)}
                 onOpenTurnaround={() => setTurnaroundCharId(char.id)}
+                onOpenCastingFlow={() => handleOpenCastingFlow(char.id)}
+                onOpenAudit={() => openAssetAuditDetail(
+                  `${char.name} / 角色资产`,
+                  char.generationAudit || char.turnaround?.generationAudit || char.casting?.officialPack?.generationAudit,
+                  [
+                    `来源：${char.generationAudit ? 'AI 生成' : char.libraryId ? '资产库复用' : char.referenceImage ? '上传或手动录入' : '未设置参考图'}`,
+                    `审核状态：${char.turnaround?.reviewStatus || char.casting?.status || char.status || '待审核'}`,
+                    `版本：${char.libraryVersion ? `v${char.libraryVersion}` : '本地'}`,
+                  ]
+                )}
                 onImageClick={setPreviewImage}
                 onDelete={() => handleDeleteCharacter(char.id)}
                 onUpdateInfo={(updates) => handleUpdateCharacterInfo(char.id, updates)}
@@ -1933,6 +2592,15 @@ const StageAssets: React.FC<Props> = ({ project, updateProject, onApiKeyError, o
                 onUploadShapeReference={(file) => handleUploadShapeReferenceImage('scene', scene.id, file)}
                 onClearShapeReference={() => handleClearShapeReferenceImage('scene', scene.id)}
                 onPromptSave={(newPrompt) => handleSaveScenePrompt(scene.id, newPrompt)}
+                onOpenAudit={() => openAssetAuditDetail(
+                  `${scene.location} / 场景资产`,
+                  scene.generationAudit,
+                  [
+                    `来源：${scene.generationAudit ? 'AI 生成' : scene.libraryId ? '资产库复用' : scene.referenceImage ? '上传或手动录入' : '未设置参考图'}`,
+                    `审核状态：${scene.reviewStatus || scene.status || '待审核'}`,
+                    `版本：${scene.libraryVersion ? `v${scene.libraryVersion}` : '本地'}`,
+                  ]
+                )}
                 onImageClick={setPreviewImage}
                 onDelete={() => handleDeleteScene(scene.id)}
                 onUpdateInfo={(updates) => handleUpdateSceneInfo(scene.id, updates)}
@@ -2009,6 +2677,15 @@ const StageAssets: React.FC<Props> = ({ project, updateProject, onApiKeyError, o
                   onUploadShapeReference={(file) => handleUploadShapeReferenceImage('prop', prop.id, file)}
                   onClearShapeReference={() => handleClearShapeReferenceImage('prop', prop.id)}
                   onPromptSave={(newPrompt) => handleSavePropPrompt(prop.id, newPrompt)}
+                  onOpenAudit={() => openAssetAuditDetail(
+                    `${prop.name} / 道具资产`,
+                    prop.generationAudit,
+                    [
+                      `来源：${prop.generationAudit ? 'AI 生成' : prop.libraryId ? '资产库复用' : prop.referenceImage ? '上传或手动录入' : '未设置参考图'}`,
+                      `审核状态：${prop.reviewStatus || prop.status || '待审核'}`,
+                      `版本：${prop.libraryVersion ? `v${prop.libraryVersion}` : '本地'}`,
+                    ]
+                  )}
                   onImageClick={setPreviewImage}
                   onDelete={() => handleDeleteProp(prop.id)}
                   onUpdateInfo={(updates) => handleUpdatePropInfo(prop.id, updates)}

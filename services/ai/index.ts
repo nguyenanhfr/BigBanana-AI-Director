@@ -19,7 +19,9 @@ export {
   resolveModel,
   resolveRequestModel,
   parseHttpError,
+  readHttpErrorMessage,
   convertVideoUrlToBase64,
+  imageReferenceToFile,
   resizeImageToSize,
   getVeoModelName,
   getSoraVideoSize,
@@ -77,6 +79,12 @@ export {
 // 视频生成服务
 export {
   generateVideo,
+  buildSeedanceOfficialVideoPayload,
+  optimizeSeedanceOfficialVideoReferencesForSubmit,
+  isSeedanceOfficialRoleVideoModel,
+  type SeedanceOfficialVideoReferenceOptimizationReport,
+  type SeedanceOfficialVideoReferenceOptimizationResult,
+  type SeedanceOfficialVideoPayload,
 } from './videoService';
 
 // 配音生成服务
@@ -97,7 +105,11 @@ export {
   generateNineGridPanels,
   translateNineGridPanels,
   reviseNineGridPanelsByInstruction,
+  buildNineGridImageRequest,
   generateNineGridImage,
+  type NineGridImageRequestOptions,
+  type NineGridImageProviderRequest,
+  type NineGridImageReferencePackType,
   type NineGridRewriteContext,
 } from './shotService';
 

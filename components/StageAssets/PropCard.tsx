@@ -1,5 +1,5 @@
 import React from 'react';
-import { Package, Check, Loader2, Trash2, Edit2, AlertCircle, FolderPlus, Upload, X } from 'lucide-react';
+import { Package, Check, Loader2, Trash2, Edit2, AlertCircle, FolderPlus, Upload, X, ClipboardCheck } from 'lucide-react';
 import { Prop } from '../../types';
 import { PROP_CATEGORIES } from './constants';
 import PromptEditor from './PromptEditor';
@@ -15,6 +15,7 @@ interface PropCardProps {
   onUploadShapeReference: (file: File) => void;
   onClearShapeReference: () => void;
   onPromptSave: (newPrompt: string) => void;
+  onOpenAudit?: () => void;
   onImageClick: (imageUrl: string) => void;
   onDelete: () => void;
   onUpdateInfo: (updates: { name?: string; category?: string; description?: string }) => void;
@@ -30,6 +31,7 @@ const PropCard: React.FC<PropCardProps> = ({
   onUploadShapeReference,
   onClearShapeReference,
   onPromptSave,
+  onOpenAudit,
   onImageClick,
   onDelete,
   onUpdateInfo,
@@ -164,6 +166,20 @@ const PropCard: React.FC<PropCardProps> = ({
               isGenerating={isGenerating}
               uploadLabel="上传图片"
             />
+          </div>
+        )}
+
+        {onOpenAudit && (
+          <div className="mt-3 pt-3 border-t border-[var(--border-primary)]">
+            <button
+              type="button"
+              onClick={onOpenAudit}
+              className="w-full py-2 bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-primary)] rounded text-[10px] font-bold uppercase tracking-wider flex items-center justify-center gap-2 transition-all"
+              title="查看道具资产来源"
+            >
+              <ClipboardCheck className="w-3 h-3" />
+              资产来源
+            </button>
           </div>
         )}
 

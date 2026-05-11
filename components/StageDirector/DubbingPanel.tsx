@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Mic, Loader2, Trash2 } from 'lucide-react';
+import { Mic, Loader2, ShieldCheck, Trash2 } from 'lucide-react';
 import { Shot, DubbingMode } from '../../types';
 import { getAudioModels, getActiveAudioModel } from '../../services/modelRegistry';
 import { AudioModelDefinition } from '../../types/model';
@@ -22,7 +22,9 @@ const DubbingPanel: React.FC<DubbingPanelProps> = ({ shot, onGenerateDubbing, on
 
   const isGeneratingDubbing = shot.dubbing?.status === 'generating';
   const hasDubbingAudio = !!shot.dubbing?.audioUrl;
+  const audioAuditSummary = shot.dubbing?.auditSummary;
   const resolvedDubbingModel = audioModels.find((m) => m.id === selectedAudioModelId) as AudioModelDefinition | undefined;
+  const [showDubbingAudit, setShowDubbingAudit] = useState(false);
   const fallbackDubbingText = useMemo(
     () => (dubbingMode === 'dialogue' ? (shot.dialogue || '') : (shot.actionSummary || '')).trim(),
     [dubbingMode, shot.dialogue, shot.actionSummary]
@@ -36,6 +38,7 @@ const DubbingPanel: React.FC<DubbingPanelProps> = ({ shot, onGenerateDubbing, on
     setDubbingMode(initialMode);
     setSelectedAudioModelId(initialModelId);
     setDubbingText(initialText);
+    setShowDubbingAudit(false);
   }, [shot.id, activeAudioModel?.id]);
 
   const handleGenerateDubbing = () => {
@@ -50,10 +53,61 @@ const DubbingPanel: React.FC<DubbingPanelProps> = ({ shot, onGenerateDubbing, on
           <Mic className="w-3 h-3 text-[var(--accent)]" />
           配音模块
         </h5>
-        {shot.dubbing?.status === 'completed' && (
-          <span className="text-[9px] text-[var(--success)] font-mono">● READY</span>
-        )}
+        <div className="flex items-center gap-2">
+          {audioAuditSummary && (
+            <button
+              type="button"
+              onClick={() => setShowDubbingAudit((isOpen) => !isOpen)}
+              className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-secondary)] px-2 py-1 text-[9px] font-bold text-[var(--text-tertiary)] hover:border-[var(--accent-border)] hover:text-[var(--text-primary)]"
+              title="查看配音生成记录"
+            >
+              <ShieldCheck className="w-3 h-3" />
+              生成记录
+            </button>
+          )}
+          {shot.dubbing?.status === 'completed' && (
+            <span className="text-[9px] text-[var(--success)] font-mono">● READY</span>
+          )}
+        </div>
       </div>
+
+      {showDubbingAudit && audioAuditSummary && (
+        <div className="rounded-lg border border-[var(--border-primary)] bg-[var(--bg-secondary)] p-3 space-y-2">
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-[10px] font-bold text-[var(--text-primary)]">生成记录</span>
+            <span className="text-[9px] text-[var(--text-muted)] font-mono">{audioAuditSummary.id}</span>
+          </div>
+          <div className="grid grid-cols-2 gap-2 text-[10px]">
+            <div>
+              <p className="text-[var(--text-muted)]">模式</p>
+              <p className="font-medium text-[var(--text-primary)]">
+                {audioAuditSummary.mode === 'dialogue' ? '对话' : '旁白'}
+              </p>
+            </div>
+            <div>
+              <p className="text-[var(--text-muted)]">语言</p>
+              <p className="font-medium text-[var(--text-primary)]">{audioAuditSummary.language}</p>
+            </div>
+            <div>
+              <p className="text-[var(--text-muted)]">模型</p>
+              <p className="font-medium text-[var(--text-primary)] break-all">{audioAuditSummary.modelId}</p>
+            </div>
+            <div>
+              <p className="text-[var(--text-muted)]">输出格式</p>
+              <p className="font-medium text-[var(--text-primary)]">{audioAuditSummary.outputFormat || 'unknown'}</p>
+            </div>
+          </div>
+          <p className="text-[9px] text-[var(--text-muted)] break-all">
+            文本摘要 {audioAuditSummary.textDigest} · {audioAuditSummary.textLength} 字符
+          </p>
+          {audioAuditSummary.voice && (
+            <p className="text-[9px] text-[var(--text-muted)] break-all">音色 {audioAuditSummary.voice}</p>
+          )}
+          {audioAuditSummary.audioDigest && (
+            <p className="text-[9px] text-[var(--text-muted)] break-all">音频摘要 {audioAuditSummary.audioDigest}</p>
+          )}
+        </div>
+      )}
 
       <div className="grid grid-cols-2 gap-2">
         <button
@@ -181,4 +235,3 @@ const DubbingPanel: React.FC<DubbingPanelProps> = ({ shot, onGenerateDubbing, on
 };
 
 export default DubbingPanel;
-

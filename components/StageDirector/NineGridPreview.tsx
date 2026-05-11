@@ -1,17 +1,24 @@
 import React, { useState, useEffect } from 'react';
-import { X, Loader2, RefreshCw, Check, Grid3x3, AlertCircle, Image as ImageIcon, Crop, Edit2, Save, ArrowRight, Wand2, ImagePlus, Languages } from 'lucide-react';
+import { X, Loader2, RefreshCw, Check, Grid3x3, AlertCircle, Image as ImageIcon, Crop, Edit2, Save, ArrowRight, Wand2, ImagePlus, Languages, ShieldAlert } from 'lucide-react';
 import { NineGridData, NineGridPanel, AspectRatio } from '../../types';
 import { resolveStoryboardGridLayout } from './constants';
+import {
+  getShowGenerationAuditHints,
+  subscribeToUserPreferences,
+} from '../../services/userPreferencesService';
 
 interface NineGridPreviewProps {
   isOpen: boolean;
   nineGrid?: NineGridData;
   onClose: () => void;
   onSelectPanel: (panel: NineGridPanel) => void;
-  onUseWholeImage: () => void;  // 整张九宫格图直接用作首帧
+  onUseWholeImage: () => void;  // 复制整张九宫格图到首帧
   onRegenerate: () => void;
   onRegenerateImage: () => void; // 仅重新生成图片（保留已有的面板文案描述）
+  onRepairImage?: () => void; // 按角色定妆标准重修图片
+  onApproveIdentityAnchor?: () => void; // 人工验收通过后作为视频身份锚点
   onConfirmPanels: (panels: NineGridPanel[]) => void; // 用户确认面板后生成图片
+  onOpenAudit?: (panels: NineGridPanel[]) => void; // 生成图片前审计
   onUpdatePanel: (index: number, panel: Partial<NineGridPanel>) => void; // 编辑单个面板
   onTranslatePanels?: () => Promise<void> | void; // AI翻译英文描述为中文展示（不替换英文原文）
   onRevisePanels?: (instruction: string) => Promise<void> | void; // AI按要求改写九宫格描述
@@ -79,7 +86,10 @@ const NineGridPreview: React.FC<NineGridPreviewProps> = ({
   onUseWholeImage,
   onRegenerate,
   onRegenerateImage,
+  onRepairImage,
+  onApproveIdentityAnchor,
   onConfirmPanels,
+  onOpenAudit,
   onUpdatePanel,
   onTranslatePanels,
   onRevisePanels,
@@ -93,6 +103,7 @@ const NineGridPreview: React.FC<NineGridPreviewProps> = ({
   const [validationError, setValidationError] = useState<string | null>(null);
   const [showChineseDescriptions, setShowChineseDescriptions] = useState(false);
   const [reviseInstruction, setReviseInstruction] = useState('');
+  const [showGenerationAuditHints, setShowGenerationAuditHintsState] = useState(getShowGenerationAuditHints());
   const [editForm, setEditForm] = useState<{ shotSize: string; cameraAngle: string; description: string }>({
     shotSize: '', cameraAngle: '', description: ''
   });
@@ -120,6 +131,10 @@ const NineGridPreview: React.FC<NineGridPreviewProps> = ({
     }
   }, [isOpen]);
 
+  useEffect(() => subscribeToUserPreferences((preferences) => {
+    setShowGenerationAuditHintsState(preferences.showGenerationAuditHints);
+  }), []);
+
   if (!isOpen) return null;
 
   const isGeneratingPanels = nineGrid?.status === 'generating_panels';
@@ -131,11 +146,39 @@ const NineGridPreview: React.FC<NineGridPreviewProps> = ({
   const isGenerating = nineGrid?.status === 'generating_panels'
     || nineGrid?.status === 'generating_image'
     || (nineGrid?.status as string) === 'generating';
+  const isIdentityAnchorApproved = nineGrid?.contractPolicy?.reviewStatus === 'approved';
+  const roleAcceptanceStatus = nineGrid?.roleToStoryboardAcceptance?.status;
+  const hasRoleAcceptanceRisk = roleAcceptanceStatus === 'rejected' || roleAcceptanceStatus === 'needs-review';
+  const reviewStatusLabel = isPanelsReady
+    ? '待确认描述'
+    : isCompleted
+      ? isIdentityAnchorApproved
+        ? '已验收身份锚点'
+        : hasRoleAcceptanceRisk
+          ? '待人工确认'
+          : '待身份验收'
+      : '';
+  const reviewStatusClass = isIdentityAnchorApproved
+    ? 'text-[var(--success-text)] bg-[var(--success-bg)] border-[var(--success-border)]'
+    : hasRoleAcceptanceRisk || isPanelsReady
+      ? 'text-[var(--warning-text)] bg-[var(--warning-bg)] border-[var(--warning-border)]'
+      : 'text-[var(--accent-text)] bg-[var(--accent-bg)] border-[var(--accent-border)]';
   const gridLayout = resolveStoryboardGridLayout(nineGrid?.layout?.panelCount, nineGrid?.panels?.length);
   const gridName = gridLayout.label;
   const panelCount = gridLayout.panelCount;
   const activePanels = nineGrid?.panels?.slice(0, panelCount) || [];
   const hasChineseDescriptions = activePanels.some((panel) => !!String(panel.descriptionZh || '').trim());
+  const completedActionHint = selectedPanel !== null
+    ? `已选择面板 ${selectedPanel + 1}: ${activePanels[selectedPanel]?.shotSize} / ${activePanels[selectedPanel]?.cameraAngle}`
+    : !isIdentityAnchorApproved && hasRoleAcceptanceRisk
+      ? '自动检测只作为风险提示；确认画面可接受后可直接通过为视频身份锚点，或先按定妆重修图片。'
+      : isIdentityAnchorApproved
+        ? `已通过身份锚点验收；也可以复制整张${gridName}图或裁剪单格作为首帧。`
+        : `确认当前${gridName}图可作为视频身份参考后，点击通过为视频身份锚点。`;
+  const auditActionLabel = isCompleted ? '生成记录' : '生成前检查';
+  const auditActionTitle = isCompleted
+    ? `查看本次${gridName}图片生成记录`
+    : `查看本次${gridName}图片生成前检查`;
 
   const handlePanelClick = (index: number) => {
     setValidationError(null);
@@ -239,18 +282,24 @@ const NineGridPreview: React.FC<NineGridPreviewProps> = ({
             <h3 className="text-sm font-bold text-[var(--text-primary)]">
               {gridName}分镜预览
             </h3>
-            {isPanelsReady && (
-              <span className="text-[10px] text-[var(--warning-text)] font-bold uppercase tracking-wider bg-[var(--warning-bg)] px-2 py-0.5 rounded border border-[var(--warning-border)]">
-                待确认
-              </span>
-            )}
-            {isCompleted && (
-              <span className="text-[10px] text-[var(--text-muted)] font-mono uppercase tracking-wider bg-[var(--bg-base)]/30 px-2 py-0.5 rounded">
-                Advanced
+            {reviewStatusLabel && (
+              <span className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded border ${reviewStatusClass}`}>
+                {reviewStatusLabel}
               </span>
             )}
           </div>
           <div className="flex items-center gap-2">
+            {showGenerationAuditHints && (isCompleted || isPanelsReady) && onOpenAudit && activePanels.length > 0 && (
+              <button
+                type="button"
+                onClick={() => onOpenAudit(activePanels)}
+                className="px-3 py-1.5 bg-[var(--bg-hover)] hover:bg-[var(--border-secondary)] text-[var(--text-secondary)] border border-[var(--border-primary)] rounded-lg text-[10px] font-bold uppercase tracking-wider transition-colors flex items-center gap-1.5"
+                title={auditActionTitle}
+              >
+                <ShieldAlert className="w-3 h-3" />
+                {auditActionLabel}
+              </button>
+            )}
             {isCompleted && (
               <button
                 onClick={onRegenerateImage}
@@ -561,6 +610,18 @@ const NineGridPreview: React.FC<NineGridPreviewProps> = ({
                     <ArrowRight className="w-3.5 h-3.5" />
                     确认并生成图片
                   </button>
+                  {showGenerationAuditHints && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenAudit?.(activePanels)}
+                      disabled={!onOpenAudit}
+                      className="px-3 py-2.5 rounded-lg border border-[var(--border-primary)] bg-[var(--bg-base)] text-[var(--text-secondary)] hover:border-[var(--accent-border)] hover:text-[var(--accent-text)] disabled:opacity-40 disabled:cursor-not-allowed text-[10px] font-bold uppercase tracking-wider transition-colors flex items-center gap-1.5"
+                      title={`查看本次${gridName}图片生成前检查`}
+                    >
+                      <ShieldAlert className="w-3.5 h-3.5" />
+                      生成前检查
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -679,26 +740,44 @@ const NineGridPreview: React.FC<NineGridPreviewProps> = ({
 
               {/* Action Bar */}
               <div className="flex items-center justify-between pt-3 border-t border-[var(--border-primary)]">
-                <p className="text-[10px] text-[var(--text-muted)] max-w-[280px]">
-                  {selectedPanel !== null 
-                    ? `已选择面板 ${selectedPanel + 1}: ${activePanels[selectedPanel]?.shotSize} / ${activePanels[selectedPanel]?.cameraAngle}`
-                    : `可直接使用整张${gridName}图作为首帧，或点击选择某个格子裁剪使用`
-                  }
+                <p className="text-[10px] text-[var(--text-muted)] max-w-[420px] leading-relaxed">
+                  {completedActionHint}
                 </p>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center justify-end gap-2">
                   <button
                     onClick={onClose}
                     className="px-3 py-2 bg-[var(--bg-hover)] hover:bg-[var(--border-secondary)] text-[var(--text-secondary)] rounded-lg text-[10px] font-bold uppercase tracking-wider transition-colors"
                   >
                     取消
                   </button>
+                  {onRepairImage && !isIdentityAnchorApproved && hasRoleAcceptanceRisk && (
+                    <button
+                      onClick={onRepairImage}
+                      className="px-3 py-2 bg-[var(--warning-bg)] hover:bg-[var(--warning-border)]/20 text-[var(--warning-text)] border border-[var(--warning-border)] rounded-lg text-[10px] font-bold uppercase tracking-wider transition-colors flex items-center gap-1.5"
+                      title={`保留${gridName}构图与镜头表达，按角色定妆标准重修图片`}
+                    >
+                      <Wand2 className="w-3 h-3" />
+                      按定妆重修图片
+                    </button>
+                  )}
                   <button
                     onClick={onUseWholeImage}
                     className="px-3 py-2 bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] border border-[var(--border-secondary)] hover:border-[var(--border-primary)] rounded-lg text-[10px] font-bold uppercase tracking-wider transition-colors flex items-center gap-1.5"
                   >
                     <ImageIcon className="w-3 h-3" />
-                    整图用作首帧
+                    复制整图到首帧
                   </button>
+                  {onApproveIdentityAnchor && (
+                    <button
+                      type="button"
+                      onClick={onApproveIdentityAnchor}
+                      disabled={isIdentityAnchorApproved}
+                      className="px-3 py-2 bg-[var(--success-bg)] hover:bg-[var(--success-bg)] text-[var(--success-text)] border border-[var(--success-border)] rounded-lg text-[10px] font-bold uppercase tracking-wider transition-colors flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-default"
+                    >
+                      <Check className="w-3 h-3" />
+                      {isIdentityAnchorApproved ? '已验收身份锚点' : '通过为视频身份锚点'}
+                    </button>
+                  )}
                   <button
                     onClick={handleConfirmSelect}
                     disabled={selectedPanel === null}

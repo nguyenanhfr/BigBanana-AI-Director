@@ -1,0 +1,26 @@
+[
+  {
+    "index": 0,
+    "shotSize": "大全景",
+    "cameraAngle": "低位斜侧",
+    "description": "A low diagonal wide shot follows the same little beast splashing into the shallow creek at dusk, forest stream glowing warm and clear."
+  },
+  {
+    "index": 1,
+    "shotSize": "全景",
+    "cameraAngle": "侧面平视",
+    "description": "From the side, the same little beast slips on wet stones, flails awkwardly in scattered spray, then pops up with hands on hips."
+  },
+  {
+    "index": 2,
+    "shotSize": "中景",
+    "cameraAngle": "低位前侧",
+    "description": "The camera slowly pushes closer as the same beast forces a smug grin, while the old wooden bridge and silent giant tree emerge ahead."
+  },
+  {
+    "index": 3,
+    "shotSize": "中近景",
+    "cameraAngle": "微仰角",
+    "description": "A gentle upward view catches the same beast quieting, eyes fixed on the bridge, then lifting one foot to walk forward cautiously."
+  }
+]

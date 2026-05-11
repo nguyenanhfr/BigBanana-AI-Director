@@ -34,6 +34,10 @@ import {
   getShotGroupPrefix,
   shotBelongsToGroup,
 } from '../../services/storyboardIdUtils';
+import {
+  buildLightweightPromptSourceRecord,
+  buildScriptPipelineAuditSummary,
+} from '../../services/generationAuditService';
 
 interface Props {
   project: ProjectState;
@@ -77,6 +81,81 @@ const StageScript: React.FC<Props> = ({ project, updateProject, onShowModelConfi
   }): string => {
     const raw = JSON.stringify(input);
     return `v1-${hashRaw(raw)}`;
+  };
+
+  const appendPipelineAuditSummary = (
+    scriptData: ScriptData,
+    summary: ReturnType<typeof buildScriptPipelineAuditSummary>
+  ): ScriptData => ({
+    ...scriptData,
+    generationMeta: {
+      ...(scriptData.generationMeta || {}),
+      pipelineAuditSummaries: [
+        ...(scriptData.generationMeta?.pipelineAuditSummaries || []),
+        {
+          id: summary.id,
+          stage: summary.stage,
+          modelId: summary.modelId,
+          inputDigest: summary.inputDigest,
+          createdAt: summary.createdAt,
+          outputCounts: summary.outputCounts,
+        },
+      ],
+    },
+  });
+
+  const appendLightweightPromptRecord = (
+    operation: string,
+    modelId: string,
+    resultText: string,
+    options?: {
+      userInputs?: string[];
+      projectConfig?: string[];
+      fixedRules?: string[];
+    }
+  ) => {
+    const record = buildLightweightPromptSourceRecord({
+      operation,
+      modelId,
+      resultText,
+      userInputs: options?.userInputs,
+      projectConfig: options?.projectConfig,
+      fixedRules: options?.fixedRules,
+    });
+    updateProject((prev) => {
+      const compactRecord = {
+        id: record.id,
+        operation: record.operation,
+        modelId: record.modelId,
+        resultLength: record.resultLength,
+        createdAt: record.createdAt,
+      };
+      if (!prev.scriptData) {
+        return {
+          ...prev,
+          scriptAuditMeta: {
+            ...(prev.scriptAuditMeta || {}),
+            lightweightPromptRecords: [
+              ...(prev.scriptAuditMeta?.lightweightPromptRecords || []),
+              compactRecord,
+            ],
+          },
+        };
+      }
+      return {
+        ...prev,
+        scriptData: {
+          ...prev.scriptData,
+          generationMeta: {
+            ...(prev.scriptData.generationMeta || {}),
+            lightweightPromptRecords: [
+              ...(prev.scriptData.generationMeta?.lightweightPromptRecords || []),
+              compactRecord,
+            ],
+          },
+        },
+      };
+    });
   };
 
   const buildStepKey = (step: ScriptGenerationStep, payload: Record<string, unknown>): string => {
@@ -324,6 +403,7 @@ const StageScript: React.FC<Props> = ({ project, updateProject, onShowModelConfi
   const [error, setError] = useState<string | null>(null);
   const [processingMessage, setProcessingMessage] = useState('');
   const [processingLogs, setProcessingLogs] = useState<string[]>([]);
+  const [scriptAuditDetail, setScriptAuditDetail] = useState(false);
 
   // Asset match state
   const [pendingParseResult, setPendingParseResult] = useState<{
@@ -480,6 +560,11 @@ const StageScript: React.FC<Props> = ({ project, updateProject, onShowModelConfi
       const confidenceText = typeof result.confidence === 'number'
         ? `（置信度 ${(result.confidence * 100).toFixed(0)}%）`
         : '';
+      appendLightweightPromptRecord('style-inference', finalModel, inferredPrompt, {
+        userInputs: [`image: ${file.name}`, `imageSize: ${file.size}`],
+        projectConfig: [`language: ${localLanguage}`],
+        fixedRules: ['infer visual style prompt from uploaded image'],
+      });
       showAlert(`风格提示词已生成${confidenceText}`, { type: 'success' });
     } catch (err: any) {
       console.error(err);
@@ -640,7 +725,25 @@ const StageScript: React.FC<Props> = ({ project, updateProject, onShowModelConfi
           previousScriptData.visualStyle === finalVisualStyle &&
           previousScriptData.shotGenerationModel === finalModel;
         workingScriptData = reuseVisualDataFromPrevious(hydrated, previousScriptData, canReuseVisualData);
-        workingScriptData = attachGenerationMeta(workingScriptData, { structureKey });
+        workingScriptData = appendPipelineAuditSummary(
+          attachGenerationMeta(workingScriptData, { structureKey }),
+          buildScriptPipelineAuditSummary({
+            stage: 'structure',
+            modelId: finalModel,
+            input: {
+              rawScript: localScript,
+              language: localLanguage,
+              visualStyle: finalVisualStyle,
+              targetDuration: finalDuration,
+            },
+            output: {
+              characterCount: workingScriptData.characters.length,
+              sceneCount: workingScriptData.scenes.length,
+              propCount: workingScriptData.props?.length || 0,
+              storyParagraphCount: workingScriptData.storyParagraphs.length,
+            },
+          })
+        );
         shouldGenerateOnlyMissingVisuals = canReuseVisualData;
         nextStep = 'visuals';
         updateProject({
@@ -674,7 +777,28 @@ const StageScript: React.FC<Props> = ({ project, updateProject, onShowModelConfi
           model: finalModel,
           localTitle
         });
-        workingScriptData = attachGenerationMeta(hydrated, { structureKey, visualsKey });
+        workingScriptData = appendPipelineAuditSummary(
+          attachGenerationMeta(hydrated, { structureKey, visualsKey }),
+          buildScriptPipelineAuditSummary({
+            stage: 'visuals',
+            modelId: finalModel,
+            input: {
+              rawScript: localScript,
+              language: localLanguage,
+              visualStyle: finalVisualStyle,
+              targetDuration: finalDuration,
+            },
+            output: {
+              characterCount: hydrated.characters.length,
+              sceneCount: hydrated.scenes.length,
+              propCount: hydrated.props?.length || 0,
+              storyParagraphCount: hydrated.storyParagraphs.length,
+            },
+            config: {
+              onlyMissing: shouldGenerateOnlyMissingVisuals,
+            },
+          })
+        );
         nextStep = 'shots';
         updateProject({
           scriptData: workingScriptData,
@@ -700,7 +824,8 @@ const StageScript: React.FC<Props> = ({ project, updateProject, onShowModelConfi
         enableQualityCheck,
         promptTemplates,
       });
-      workingScriptData = attachGenerationMeta(
+      workingScriptData = appendPipelineAuditSummary(
+        attachGenerationMeta(
         hydrateScriptDataMeta(workingScriptData!, {
           targetDuration: finalDuration,
           language: localLanguage,
@@ -709,6 +834,28 @@ const StageScript: React.FC<Props> = ({ project, updateProject, onShowModelConfi
           localTitle
         }),
         { structureKey, visualsKey, shotsKey }
+        ),
+        buildScriptPipelineAuditSummary({
+          stage: 'shots',
+          modelId: finalModel,
+          input: {
+            rawScript: localScript,
+            language: localLanguage,
+            visualStyle: finalVisualStyle,
+            targetDuration: finalDuration,
+          },
+          output: {
+            characterCount: workingScriptData!.characters.length,
+            sceneCount: workingScriptData!.scenes.length,
+            propCount: workingScriptData!.props?.length || 0,
+            storyParagraphCount: workingScriptData!.storyParagraphs.length,
+            shotCount: shots.length,
+          },
+          config: {
+            reuseUnchangedScenes,
+            enableQualityCheck,
+          },
+        })
       );
 
       if (project.projectId) {
@@ -876,6 +1023,11 @@ const StageScript: React.FC<Props> = ({ project, updateProject, onShowModelConfi
         const newScript = `${baseScript}${separator}${safeContent}`;
         setLocalScript(newScript);
         updateProject({ rawScript: newScript });
+        appendLightweightPromptRecord('script-continue', finalModel, safeContent, {
+          userInputs: [`baseScriptLength: ${baseScript.length}`],
+          projectConfig: [`language: ${localLanguage}`, `maxAppendChars: ${continueBudget}`],
+          fixedRules: ['continue current script without changing existing text'],
+        });
       }
       if (wasTruncated) {
         showAlert(`续写内容已按单集上限自动截断（最大总长 ${SCRIPT_HARD_LIMIT} 字符）。`, { type: 'warning' });
@@ -900,6 +1052,11 @@ const StageScript: React.FC<Props> = ({ project, updateProject, onShowModelConfi
         const newScript = `${baseScript}${separator}${safeContent}`;
         setLocalScript(newScript);
         updateProject({ rawScript: newScript });
+        appendLightweightPromptRecord('script-continue', finalModel, safeContent, {
+          userInputs: [`baseScriptLength: ${baseScript.length}`],
+          projectConfig: [`language: ${localLanguage}`, `maxAppendChars: ${continueBudget}`],
+          fixedRules: ['fallback non-stream script continuation'],
+        });
       } catch (fallbackErr: any) {
         console.error(fallbackErr);
       }
@@ -954,6 +1111,11 @@ const StageScript: React.FC<Props> = ({ project, updateProject, onShowModelConfi
       }
       setLocalScript(finalContent);
       updateProject({ rawScript: finalContent });
+      appendLightweightPromptRecord('script-rewrite', finalModel, finalContent, {
+        userInputs: [`baseScriptLength: ${baseScript.length}`],
+        projectConfig: [`language: ${localLanguage}`, `maxOutputChars: ${SCRIPT_HARD_LIMIT}`],
+        fixedRules: ['rewrite full script preserving story intent'],
+      });
       if (wasTruncated || rewrittenContent.length > SCRIPT_HARD_LIMIT) {
         showAlert(`改写结果已按单集上限自动截断（最大 ${SCRIPT_HARD_LIMIT} 字符）。`, { type: 'warning' });
       }
@@ -980,6 +1142,11 @@ const StageScript: React.FC<Props> = ({ project, updateProject, onShowModelConfi
         }
         setLocalScript(safeRewrittenContent);
         updateProject({ rawScript: safeRewrittenContent });
+        appendLightweightPromptRecord('script-rewrite', finalModel, safeRewrittenContent, {
+          userInputs: [`baseScriptLength: ${baseScript.length}`],
+          projectConfig: [`language: ${localLanguage}`, `maxOutputChars: ${SCRIPT_HARD_LIMIT}`],
+          fixedRules: ['fallback non-stream full script rewrite'],
+        });
       } catch (fallbackErr: any) {
         console.error(fallbackErr);
         setLocalScript(baseScript);
@@ -1066,6 +1233,11 @@ const StageScript: React.FC<Props> = ({ project, updateProject, onShowModelConfi
       }
       setLocalScript(nextScript);
       updateProject({ rawScript: nextScript });
+      appendLightweightPromptRecord('script-segment-rewrite', finalModel, finalSegment, {
+        userInputs: [trimmedInstruction, `selectedLength: ${selectedSegment.length}`],
+        projectConfig: [`language: ${localLanguage}`],
+        fixedRules: ['rewrite selected script segment only'],
+      });
       setSelectionRange({
         start: currentSelection.start,
         end: currentSelection.start + finalSegment.length,
@@ -1087,6 +1259,11 @@ const StageScript: React.FC<Props> = ({ project, updateProject, onShowModelConfi
         }
         setLocalScript(nextScript);
         updateProject({ rawScript: nextScript });
+        appendLightweightPromptRecord('script-segment-rewrite', finalModel, rewrittenSegment, {
+          userInputs: [trimmedInstruction, `selectedLength: ${selectedSegment.length}`],
+          projectConfig: [`language: ${localLanguage}`],
+          fixedRules: ['fallback non-stream selected script segment rewrite'],
+        });
         setSelectionRange({
           start: currentSelection.start,
           end: currentSelection.start + rewrittenSegment.length,
@@ -1400,8 +1577,93 @@ const StageScript: React.FC<Props> = ({ project, updateProject, onShowModelConfi
     });
   };
 
+  const pipelineAuditSummaries = project.scriptData?.generationMeta?.pipelineAuditSummaries || [];
+  const lightweightPromptRecords = [
+    ...(project.scriptAuditMeta?.lightweightPromptRecords || []),
+    ...(project.scriptData?.generationMeta?.lightweightPromptRecords || []),
+  ];
+
   return (
     <div className="h-full bg-[var(--bg-base)]">
+      {(pipelineAuditSummaries.length > 0 || lightweightPromptRecords.length > 0) && (
+        <button
+          type="button"
+          onClick={() => setScriptAuditDetail(true)}
+          className="fixed right-4 bottom-4 z-40 rounded-lg border border-[var(--border-secondary)] bg-[var(--bg-elevated)] px-3 py-2 text-[10px] font-bold uppercase tracking-wider text-[var(--text-secondary)] shadow-xl transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          title="查看剧本流程记录"
+        >
+          流程记录
+        </button>
+      )}
+      {scriptAuditDetail && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg-base)]/80 p-4 backdrop-blur-sm"
+          onClick={() => setScriptAuditDetail(false)}
+        >
+          <div
+            className="max-h-[82vh] w-full max-w-2xl overflow-hidden rounded-xl border border-[var(--border-secondary)] bg-[var(--bg-elevated)] shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[var(--border-primary)] bg-[var(--bg-surface)] px-5 py-4">
+              <div>
+                <div className="text-sm font-bold text-[var(--text-primary)]">流程记录</div>
+                <div className="text-[10px] font-mono uppercase tracking-widest text-[var(--text-tertiary)]">
+                  Script pipeline records
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setScriptAuditDetail(false)}
+                className="rounded p-2 text-[var(--text-tertiary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              >
+                关闭
+              </button>
+            </div>
+            <div className="max-h-[68vh] space-y-5 overflow-y-auto p-5">
+              <section>
+                <h4 className="mb-2 text-[10px] font-bold uppercase tracking-widest text-[var(--text-secondary)]">Pipeline summary</h4>
+                {pipelineAuditSummaries.length ? (
+                  <div className="space-y-2">
+                    {pipelineAuditSummaries.map((item) => (
+                      <div key={item.id} className="rounded border border-[var(--border-primary)] bg-[var(--bg-base)] p-3 text-[11px] text-[var(--text-secondary)]">
+                        <div className="font-bold">{item.stage} / {item.modelId}</div>
+                        <div className="font-mono text-[var(--text-tertiary)]">{item.inputDigest}</div>
+                        {item.outputCounts && (
+                          <div className="mt-1 text-[var(--text-tertiary)]">
+                            输出：{Object.entries(item.outputCounts).map(([key, value]) => `${key}=${value ?? 0}`).join(', ')}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="rounded border border-[var(--warning-border)] bg-[var(--warning-bg)] p-3 text-[11px] text-[var(--warning-text)]">
+                    当前剧本结构化流程还没有流程记录。
+                  </p>
+                )}
+              </section>
+              <section>
+                <h4 className="mb-2 text-[10px] font-bold uppercase tracking-widest text-[var(--text-secondary)]">Lightweight prompt records</h4>
+                {lightweightPromptRecords.length ? (
+                  <div className="space-y-2">
+                    {lightweightPromptRecords.map((item) => (
+                      <div key={item.id} className="rounded border border-[var(--border-primary)] bg-[var(--bg-base)] p-3 text-[11px] text-[var(--text-secondary)]">
+                        <div className="font-bold">{item.operation} / {item.modelId}</div>
+                        <div className="font-mono text-[var(--text-tertiary)]">{item.id}</div>
+                        <div className="mt-1 text-[var(--text-tertiary)]">resultLength={item.resultLength}</div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="rounded border border-[var(--border-primary)] bg-[var(--bg-base)] p-3 text-[11px] text-[var(--text-tertiary)]">
+                    暂无续写、改写或风格图推断记录。
+                  </p>
+                )}
+              </section>
+            </div>
+          </div>
+        </div>
+      )}
       {showProcessingToast && (
         <div className="fixed right-4 top-4 z-[9999] w-full max-w-md rounded-xl border border-[var(--border-default)] bg-black/80 px-4 py-3 shadow-2xl backdrop-blur">
           <div className="flex items-center gap-3">

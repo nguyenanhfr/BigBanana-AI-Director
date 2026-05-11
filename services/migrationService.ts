@@ -75,8 +75,17 @@ export async function runV2ToV3Migration(db: IDBDatabase): Promise<void> {
     try {
       if (legacy.shots) {
         legacy.shots.forEach((shot: any) => {
-          if (shot.videoModel === 'veo-r2v' || shot.videoModel === 'veo') {
-            shot.videoModel = 'veo_3_1-fast';
+          if (
+            shot.videoModel === 'veo-r2v' ||
+            shot.videoModel === 'veo' ||
+            shot.videoModel === 'veo-3.1' ||
+            shot.videoModel === 'veo_3_1' ||
+            shot.videoModel === 'veo_3_1-fast' ||
+            shot.videoModel === 'veo_3_1-fast-4K' ||
+            String(shot.videoModel || '').startsWith('veo_3_1_') ||
+            String(shot.videoModel || '').startsWith('veo_3_0_r2v')
+          ) {
+            shot.videoModel = 'veo-3.1-fast-generate-001';
           }
         });
       }
@@ -149,7 +158,7 @@ export async function runV2ToV3Migration(db: IDBDatabase): Promise<void> {
         targetDuration: legacy.targetDuration,
         language: legacy.language,
         visualStyle: legacy.visualStyle,
-        shotGenerationModel: normalizeChatModelId(legacy.shotGenerationModel) || 'gpt-5.2',
+        shotGenerationModel: normalizeChatModelId(legacy.shotGenerationModel) || 'gpt-5.4',
         scriptData: legacy.scriptData ? { ...legacy.scriptData, characters: episodeChars, scenes: episodeScenes, props: episodeProps } : null,
         shots: legacy.shots || [],
         isParsingScript: false,

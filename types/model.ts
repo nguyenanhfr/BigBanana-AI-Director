@@ -3,6 +3,8 @@
  * 定义模型注册、配置、适配器相关的所有类型
  */
 
+import { DEFAULT_NEW_API_ENDPOINT } from '../constants/platform';
+
 // ============================================
 // 基础类型
 // ============================================
@@ -278,7 +280,7 @@ export const DEFAULT_VIDEO_PARAMS_SORA: VideoModelParams = {
 };
 
 /**
- * 默认视频模型参数 (Veo 3.1 Fast)
+ * 默认视频模型参数 (Xima Veo)
  */
 export const DEFAULT_VIDEO_PARAMS_VEO_FAST: VideoModelParams = {
   mode: 'async',
@@ -410,6 +412,18 @@ export const BUILTIN_CHAT_MODELS: ChatModelDefinition[] = [
  */
 export const BUILTIN_IMAGE_MODELS: ImageModelDefinition[] = [
   {
+    id: 'azure-gpt-image-2',
+    apiModel: 'azure/gpt-image-2',
+    name: 'GPT Image 2',
+    type: 'image',
+    providerId: 'antsk',
+    endpoint: '/v1/images/generations',
+    description: 'Xima 当前默认图片模型：OpenAI Images 兼容接口，适合角色定妆、场景生成、关键帧和 storyboard 生成。',
+    isBuiltIn: true,
+    isEnabled: true,
+    params: { ...DEFAULT_IMAGE_PARAMS_OPENAI },
+  },
+  {
     id: 'gemini-3-pro-image-preview',
     name: 'Gemini 3 Pro Image(Nano Banana Pro)',
     type: 'image',
@@ -431,30 +445,6 @@ export const BUILTIN_IMAGE_MODELS: ImageModelDefinition[] = [
     isEnabled: true,
     params: { ...DEFAULT_IMAGE_PARAMS },
   },
-  {
-    id: 'gpt-image-1.5',
-    apiModel: 'gpt-image-1.5',
-    name: 'GPT Image 1.5',
-    type: 'image',
-    providerId: 'antsk',
-    endpoint: '/v1/images/generations',
-    description: '高质量通用模型：提示词遵循和文本渲染表现优秀，适合角色与场景创作；参考一致性弱于 Nano Banana Pro',
-    isBuiltIn: true,
-    isEnabled: true,
-    params: { ...DEFAULT_IMAGE_PARAMS_OPENAI },
-  },
-  {
-    id: 'gpt-image-1-mini',
-    apiModel: 'gpt-image-1-mini',
-    name: 'GPT Image 1 Mini',
-    type: 'image',
-    providerId: 'antsk',
-    endpoint: '/v1/images/generations',
-    description: '低成本模型：支持文图输入与图片输出，适合草图预览和大批量试错（细节与一致性弱于 GPT Image 1.5）',
-    isBuiltIn: true,
-    isEnabled: true,
-    params: { ...DEFAULT_IMAGE_PARAMS_OPENAI },
-  },
 ];
 
 /**
@@ -462,38 +452,76 @@ export const BUILTIN_IMAGE_MODELS: ImageModelDefinition[] = [
  */
 export const BUILTIN_VIDEO_MODELS: VideoModelDefinition[] = [
   {
-    id: 'veo_3_1-fast',
+    id: 'xima-doubao-seedance-2-0-260128',
+    apiModel: 'xima/doubao-seedance-2-0-260128',
+    name: 'Xima Doubao Seedance 2.0',
+    type: 'video',
+    providerId: 'antsk',
+    endpoint: '/v1/videos',
+    description: 'Xima 默认 Doubao Seedance 2.0 视频模型，异步模式，支持官方 first_frame / last_frame roles 和 5/10/15 秒。',
+    isBuiltIn: true,
+    isEnabled: true,
+    params: { ...DEFAULT_VIDEO_PARAMS_DOUBAO_SEEDANCE_2_0 },
+  },
+  {
+    id: 'xima-doubao-seedance-2-0-fast-260128',
+    apiModel: 'xima/doubao-seedance-2-0-fast-260128',
+    name: 'Xima Doubao Seedance 2.0 Fast',
+    type: 'video',
+    providerId: 'antsk',
+    endpoint: '/v1/videos',
+    description: 'Xima Doubao Seedance 2.0 fast route，适合低成本快速重试，支持官方 first_frame / last_frame roles 和 5/10/15 秒。',
+    isBuiltIn: true,
+    isEnabled: true,
+    params: { ...DEFAULT_VIDEO_PARAMS_DOUBAO_SEEDANCE_2_0 },
+  },
+  {
+    id: 'veo-3.1-fast-generate-001',
+    apiModel: 'veo-3.1-fast-generate-001',
     name: 'Veo 3.1 Fast',
     type: 'video',
     providerId: 'antsk',
     endpoint: '/v1/videos',
-    description: '异步模式，支持横屏/竖屏、支持单图和首尾帧，固定 8 秒时长,价格便宜速度快',
+    description: 'Xima 正式 Veo 3.1 Fast 视频模型，异步模式，支持横屏/竖屏和 8 秒时长。',
     isBuiltIn: true,
     isEnabled: true,
     params: { ...DEFAULT_VIDEO_PARAMS_VEO_FAST },
   },
   {
-    id: 'sora-2',
-    name: 'Sora-2',
+    id: 'veo-3.1-generate-001',
+    apiModel: 'veo-3.1-generate-001',
+    name: 'Veo 3.1',
     type: 'video',
     providerId: 'antsk',
     endpoint: '/v1/videos',
-    description: 'OpenAI Sora 视频生成，异步模式，支持多种时长',
+    description: 'Xima 正式 Veo 3.1 视频模型，异步模式，支持横屏/竖屏和 8 秒时长。',
     isBuiltIn: true,
     isEnabled: true,
-    params: { ...DEFAULT_VIDEO_PARAMS_SORA },
+    params: { ...DEFAULT_VIDEO_PARAMS_VEO_FAST },
   },
   {
-    id: 'doubao-seedance-1-5-pro',
-    apiModel: 'doubao-seedance-1-5-pro',
-    name: 'Doubao Seedance 1.5 Pro (内置)',
+    id: 'veo-3.1-lite-generate-001',
+    apiModel: 'veo-3.1-lite-generate-001',
+    name: 'Veo 3.1 Lite',
     type: 'video',
     providerId: 'antsk',
     endpoint: '/v1/videos',
-    description: 'AntSK async video mode via /v1/videos with Sora-2-compatible request format, supporting 4/8/12 seconds.',
+    description: 'Xima 正式 Veo 3.1 Lite 视频模型，异步模式，支持横屏/竖屏和 8 秒时长。',
     isBuiltIn: true,
     isEnabled: true,
-    params: { ...DEFAULT_VIDEO_PARAMS_SORA },
+    params: { ...DEFAULT_VIDEO_PARAMS_VEO_FAST },
+  },
+  {
+    id: 'veo-3.0-generate-001',
+    apiModel: 'veo-3.0-generate-001',
+    name: 'Veo 3.0',
+    type: 'video',
+    providerId: 'antsk',
+    endpoint: '/v1/videos',
+    description: 'Xima 正式 Veo 3.0 视频模型，异步模式，支持横屏/竖屏和 8 秒时长。',
+    isBuiltIn: true,
+    isEnabled: true,
+    params: { ...DEFAULT_VIDEO_PARAMS_VEO_FAST },
   },
   {
     id: 'doubao-seedance-1-5-pro-251215',
@@ -557,8 +585,8 @@ export const BUILTIN_AUDIO_MODELS: AudioModelDefinition[] = [
 export const BUILTIN_PROVIDERS: ModelProvider[] = [
   {
     id: 'antsk',
-    name: 'BigBanana API (api.antsk.cn)',
-    baseUrl: 'https://api.antsk.cn',
+    name: 'Xima API (rebuild.xima.ai)',
+    baseUrl: DEFAULT_NEW_API_ENDPOINT,
     isBuiltIn: true,
     isDefault: true,
   },
@@ -585,8 +613,8 @@ export const ALL_BUILTIN_MODELS: ModelDefinition[] = [
  * 默认激活模型
  */
 export const DEFAULT_ACTIVE_MODELS: ActiveModels = {
-  chat: 'gpt-5.2',
-  image: 'gemini-3-pro-image-preview',
-  video: 'sora-2',
+  chat: 'gpt-5.4',
+  image: 'azure-gpt-image-2',
+  video: 'xima-doubao-seedance-2-0-260128',
   audio: 'gpt-audio-1.5',
 };

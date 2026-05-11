@@ -18,7 +18,7 @@ const IGNORE_DIRS = new Set([
 ]);
 
 const IGNORE_FILES = new Set([
-  'task_plan.md',
+  'docs/plans/xima-final-export/task_plan.md',
   'notes.md'
 ]);
 

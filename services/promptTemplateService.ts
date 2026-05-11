@@ -557,15 +557,15 @@ JSON Example (shape reference only):
 5) 视角多样性：shotSize + cameraAngle 组合不得重复；当{panelCount}>=6时，至少使用3种不同 shotSize（否则至少2种）
 6) 叙事节奏：index=0 建立场景与主体，最后一格呈现动作结果/情绪落点，中间格逐步推进动作
 7) 连续性：保持角色外观、服装、道具、主运动方向一致；若需要反打/轴线跨越，必须在 description 明确说明动机`,
-    imagePrefix: `Create ONE cinematic storyboard contact sheet.
+    imagePrefix: `Create ONE cinematic unlabeled storyboard grid image.
 Fixed layout: exactly {layoutInstruction} ({panelCount} equal panels, thin white separators).
-Panel order: {layoutExample}
+Instruction order: left-to-right, top-to-bottom. {layoutExample}
 {layoutSpecificConstraint}
 The grid geometry is non-negotiable. Every panel must have identical size; no panel may span multiple cells.
 All panels depict the SAME scene; vary camera angle and shot size only.
 Style: {visualStyle}
-Panels (left-to-right, top-to-bottom):`,
-    imagePanelTemplate: `Panel {index} ({position}): [{shotSize} / {cameraAngle}] - {description}`,
+Unlabeled cell instructions (left-to-right, top-to-bottom; these labels are instruction-only and must not appear in the image):`,
+    imagePanelTemplate: `Unlabeled {position} cell: [{shotSize} / {cameraAngle}] - {description}`,
     imageSuffix: `Constraints:
 - Output one single storyboard grid image only
 - Exact layout = {layoutInstruction} and exactly {panelCount} panels total
@@ -576,11 +576,11 @@ Panels (left-to-right, top-to-bottom):`,
 - Do NOT add extra rows, extra columns, blank panels, missing panels, or alternative layouts
 - {layoutSpecificConstraint}
 - ABSOLUTE NO-TEXT RULE: include zero readable text in every panel
-- Forbidden text elements: letters, words, numbers, subtitles, captions, logos, watermarks, signage, UI labels, speech bubbles
+- Forbidden text elements: letters, words, numbers, panel labels, corner codes, titles, headers, subtitles, captions, logos, watermarks, signage, UI labels, speech bubbles
 - If signs/screens/documents appear, render text areas as blank or illegible marks with no recognizable characters`,
     imageNoTextConstraint: `HARD RULE (HIGHEST PRIORITY):
 - This storyboard grid image must contain ZERO readable text in every panel.
-- Do NOT include letters, words, numbers, subtitles, captions, logos, watermarks, signage, UI labels, or speech bubbles.
+- Do NOT include letters, words, numbers, panel labels, corner codes, titles, headers, subtitles, captions, logos, watermarks, signage, UI labels, or speech bubbles.
 - If signs/screens/documents/books/posters appear, render text areas as blank or illegible marks with no recognizable characters`,
     translatePrompt: `你是影视分镜翻译编辑。请将以下英文分镜描述翻译为自然、简洁的中文，仅用于界面展示。
 输入 JSON：
@@ -1040,7 +1040,11 @@ export const PROMPT_TEMPLATE_FIELD_DEFINITIONS: PromptTemplateFieldDefinition[] 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
 
-const sanitizeSection = <T extends Record<string, string>>(
+type StringFieldObject<T extends object> = {
+  [K in keyof T]: string;
+};
+
+const sanitizeSection = <T extends StringFieldObject<T>>(
   input: unknown,
   defaults: T
 ): Partial<T> | undefined => {
@@ -1049,10 +1053,52 @@ const sanitizeSection = <T extends Record<string, string>>(
   (Object.keys(defaults) as Array<keyof T>).forEach((key) => {
     const value = input[String(key)];
     if (typeof value === 'string') {
-      sanitized[key] = value;
+      sanitized[key] = value as T[typeof key];
     }
   });
   return Object.keys(sanitized).length > 0 ? sanitized : undefined;
+};
+
+const readStringField = (section: unknown, key: string): string => {
+  if (!isObject(section)) return '';
+  const value = section[key];
+  return typeof value === 'string' ? value : '';
+};
+
+const hasStringField = (section: unknown, key: string): boolean => {
+  if (!isObject(section)) return false;
+  return typeof section[key] === 'string';
+};
+
+const cloneStringFields = (section: unknown): Record<string, string> => {
+  if (!isObject(section)) return {};
+  return Object.entries(section).reduce<Record<string, string>>((acc, [key, value]) => {
+    if (typeof value === 'string') {
+      acc[key] = value;
+    }
+    return acc;
+  }, {});
+};
+
+const setSanitizedOverrideSection = (
+  target: PromptTemplateOverrides,
+  category: PromptTemplateCategory,
+  section: unknown
+): void => {
+  switch (category) {
+    case 'storyboard':
+      target.storyboard = sanitizeSection(section, DEFAULT_PROMPT_TEMPLATE_CONFIG.storyboard);
+      break;
+    case 'keyframe':
+      target.keyframe = sanitizeSection(section, DEFAULT_PROMPT_TEMPLATE_CONFIG.keyframe);
+      break;
+    case 'nineGrid':
+      target.nineGrid = sanitizeSection(section, DEFAULT_PROMPT_TEMPLATE_CONFIG.nineGrid);
+      break;
+    case 'video':
+      target.video = sanitizeSection(section, DEFAULT_PROMPT_TEMPLATE_CONFIG.video);
+      break;
+  }
 };
 
 export const sanitizePromptTemplateOverrides = (
@@ -1110,8 +1156,7 @@ export const getPromptTemplateValueByPath = (
   path: PromptTemplatePath
 ): string => {
   const [category, key] = splitPromptTemplatePath(path);
-  const section = config[category] as Record<string, string>;
-  return section[key] || '';
+  return readStringField(config[category], key);
 };
 
 export const getDefaultPromptTemplateValue = (path: PromptTemplatePath): string => {
@@ -1125,7 +1170,7 @@ export const hasPromptTemplateOverride = (
   const normalized = sanitizePromptTemplateOverrides(overrides);
   if (!normalized) return false;
   const [category, key] = splitPromptTemplatePath(path);
-  return typeof (normalized[category] as Record<string, string> | undefined)?.[key] === 'string';
+  return hasStringField(normalized[category], key);
 };
 
 export const setPromptTemplateOverride = (
@@ -1136,7 +1181,7 @@ export const setPromptTemplateOverride = (
   const normalized = sanitizePromptTemplateOverrides(overrides) || {};
   const [category, key] = splitPromptTemplatePath(path);
   const nextSection = {
-    ...((normalized[category] as Record<string, string>) || {}),
+    ...cloneStringFields(normalized[category]),
     [key]: value,
   };
   const next: PromptTemplateOverrides = {
@@ -1154,7 +1199,7 @@ export const removePromptTemplateOverride = (
   if (!normalized) return undefined;
 
   const [category, key] = splitPromptTemplatePath(path);
-  const currentSection = { ...((normalized[category] as Record<string, string>) || {}) };
+  const currentSection = cloneStringFields(normalized[category]);
   delete currentSection[key];
 
   const next: PromptTemplateOverrides = {
@@ -1164,7 +1209,7 @@ export const removePromptTemplateOverride = (
   if (Object.keys(currentSection).length === 0) {
     delete next[category];
   } else {
-    next[category] = currentSection as any;
+    setSanitizedOverrideSection(next, category, currentSection);
   }
 
   return sanitizePromptTemplateOverrides(next);

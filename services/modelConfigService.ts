@@ -13,16 +13,38 @@ import {
   ImageModelConfig,
   VideoModelConfig
 } from '../types';
+import { DEFAULT_NEW_API_ENDPOINT } from '../constants/platform';
 import { normalizeChatModelId } from './modelIdUtils';
+
+const DEFAULT_IMAGE_MODEL_NAME = 'azure/gpt-image-2';
+const DEFAULT_IMAGE_ENDPOINT = '/v1/images/generations';
+const DEFAULT_VIDEO_MODEL_NAME = 'xima/doubao-seedance-2-0-260128';
+const DEFAULT_VIDEO_ENDPOINT = '/v1/videos';
+const FORMAL_XIMA_VEO_FAST_MODEL_NAME = 'veo-3.1-fast-generate-001';
+const LEGACY_XIMA_IMAGE_MODEL_NAMES = [
+  'xima-doubao-seedream-5-0-260128',
+  'doubao-seedream-5-0-260128',
+];
+const LEGACY_XIMA_VIDEO_MODEL_NAMES = [
+  'sora-2',
+  'doubao-seedance-2-0-260128',
+  'doubao-seedance-2-0-fast',
+  'Apiflow/doubao-seedance-2-0-260128',
+  'Apiflow/doubao-seedance-2-0-fast-260128',
+];
+const GEMINI_IMAGE_MODEL_NAMES = [
+  'gemini-3-pro-image-preview',
+  'gemini-3.1-flash-image-preview',
+];
 
 // localStorage 键名
 const STORAGE_KEY = 'bigbanana_model_config';
 
-// 默认提供商 - api.antsk.cn
+// 默认提供商 - rebuild.xima.ai
 const DEFAULT_PROVIDER: ModelProvider = {
   id: 'antsk',
-  name: 'BigBanana API (api.antsk.cn)',
-  baseUrl: 'https://api.antsk.cn',
+  name: 'Xima API (rebuild.xima.ai)',
+  baseUrl: DEFAULT_NEW_API_ENDPOINT,
   isDefault: true,
   isBuiltIn: true
 };
@@ -31,18 +53,18 @@ const DEFAULT_PROVIDER: ModelProvider = {
 const DEFAULT_CONFIG: ModelConfig = {
   chatModel: {
     providerId: 'antsk',
-    modelName: 'gpt-5.2',
+    modelName: 'gpt-5.4',
     endpoint: '/v1/chat/completions'
   },
   imageModel: {
     providerId: 'antsk',
-    modelName: 'gemini-3-pro-image-preview',
-    endpoint: '/v1beta/models/gemini-3-pro-image-preview:generateContent'
+    modelName: DEFAULT_IMAGE_MODEL_NAME,
+    endpoint: DEFAULT_IMAGE_ENDPOINT
   },
   videoModel: {
     providerId: 'antsk',
     type: 'sora',
-    modelName: 'sora-2',
+    modelName: DEFAULT_VIDEO_MODEL_NAME,
     endpoint: '/v1/videos'
   }
 };
@@ -84,6 +106,15 @@ export const loadModelConfig = (): ModelManagerState => {
         parsed.currentConfig.chatModel.modelName = normalizedChatModelName!;
         shouldPersistMigration = true;
       }
+
+      const imageModelName = parsed.currentConfig?.imageModel?.modelName || '';
+      if (LEGACY_XIMA_IMAGE_MODEL_NAMES.includes(imageModelName)) {
+        parsed.currentConfig.imageModel.providerId = 'antsk';
+        parsed.currentConfig.imageModel.modelName = DEFAULT_IMAGE_MODEL_NAME;
+        parsed.currentConfig.imageModel.endpoint = DEFAULT_IMAGE_ENDPOINT;
+        shouldPersistMigration = true;
+      }
+
       // 迁移旧的 Veo 同步模型名到 Veo Fast（异步）
       const videoModelName = parsed.currentConfig?.videoModel?.modelName || '';
       if (
@@ -91,12 +122,25 @@ export const loadModelConfig = (): ModelManagerState => {
         videoModelName === 'veo-3.1' ||
         videoModelName === 'veo-r2v' ||
         videoModelName === 'veo_3_1' ||
+        videoModelName === 'veo_3_1-fast' ||
+        videoModelName === 'veo_3_1-fast-4K' ||
         videoModelName.startsWith('veo_3_1_') ||
         videoModelName.startsWith('veo_3_0_r2v')
       ) {
-        parsed.currentConfig.videoModel.modelName = 'veo_3_1-fast';
+        parsed.currentConfig.videoModel.modelName = 'veo-3.1-fast-generate-001';
         parsed.currentConfig.videoModel.type = 'sora';
         parsed.currentConfig.videoModel.endpoint = '/v1/videos';
+        shouldPersistMigration = true;
+      }
+
+      if (
+        LEGACY_XIMA_VIDEO_MODEL_NAMES.includes(videoModelName) ||
+        videoModelName === 'doubao-seedance-2-0-fast'
+      ) {
+        parsed.currentConfig.videoModel.providerId = 'antsk';
+        parsed.currentConfig.videoModel.type = 'sora';
+        parsed.currentConfig.videoModel.modelName = DEFAULT_VIDEO_MODEL_NAME;
+        parsed.currentConfig.videoModel.endpoint = DEFAULT_VIDEO_ENDPOINT;
         shouldPersistMigration = true;
       }
 
@@ -268,8 +312,12 @@ export const getImageApiUrl = (): string => {
   const config = getCurrentConfig();
   const provider = getProviderById(config.imageModel.providerId) || getDefaultProvider();
   const baseUrl = provider.baseUrl.replace(/\/+$/, '');
-  const modelName = config.imageModel.modelName || 'gemini-3-pro-image-preview';
-  const endpoint = config.imageModel.endpoint || `/v1beta/models/${modelName}:generateContent`;
+  const modelName = config.imageModel.modelName || DEFAULT_IMAGE_MODEL_NAME;
+  const endpoint = config.imageModel.endpoint || (
+    GEMINI_IMAGE_MODEL_NAMES.includes(modelName)
+      ? `/v1beta/models/${modelName}:generateContent`
+      : DEFAULT_IMAGE_ENDPOINT
+  );
   return `${baseUrl}${endpoint}`;
 };
 
@@ -413,7 +461,8 @@ export const AVAILABLE_CHAT_MODELS = [
  * 预定义的画图模型列表
  */
 export const AVAILABLE_IMAGE_MODELS = [
-  { name: 'Gemini 3 Pro Image', value: 'gemini-3-pro-image-preview', description: '高质量图片生成' },
+  { name: 'GPT Image 2', value: DEFAULT_IMAGE_MODEL_NAME, description: 'Xima 当前默认图片模型，走 OpenAI Images 兼容接口' },
+  { name: 'Gemini 3 Pro Image', value: 'gemini-3-pro-image-preview', description: '可选内置图片模型，高质量图片生成' },
   { name: 'Gemini 3.1 Flash Image (Nano Banana 2)', value: 'gemini-3.1-flash-image-preview', description: '价格更低，速度更快' },
 ];
 
@@ -421,7 +470,10 @@ export const AVAILABLE_IMAGE_MODELS = [
  * 预定义的视频模型列表
  */
 export const AVAILABLE_VIDEO_MODELS = [
-  { name: 'Veo 3.1 Fast', value: 'veo_3_1-fast', type: 'sora' as const, description: '异步模式，支持横/竖屏，固定 8 秒' },
-  { name: 'Sora-2', value: 'sora-2', type: 'sora' as const, description: '异步模式，支持 4/8/12 秒' },
-  { name: 'Doubao Seedance 1.5 Pro (内置)', value: 'doubao-seedance-1-5-pro', type: 'sora' as const, description: 'Async mode with the same request style as Sora-2, supports 4/8/12 seconds.' },
+  { name: 'Xima Doubao Seedance 2.0', value: DEFAULT_VIDEO_MODEL_NAME, type: 'sora' as const, description: 'Xima 当前默认视频模型，支持 5/10/15 秒和官方首尾帧 roles' },
+  { name: 'Xima Doubao Seedance 2.0 Fast', value: 'xima/doubao-seedance-2-0-fast-260128', type: 'sora' as const, description: '低成本快速重试模型，支持 5/10/15 秒和官方首尾帧 roles' },
+  { name: 'Veo 3.1 Fast', value: FORMAL_XIMA_VEO_FAST_MODEL_NAME, type: 'sora' as const, description: 'Xima 正式 Veo 3.1 Fast，异步模式，固定 8 秒' },
+  { name: 'Veo 3.1', value: 'veo-3.1-generate-001', type: 'sora' as const, description: 'Xima 正式 Veo 3.1，异步模式，固定 8 秒' },
+  { name: 'Veo 3.1 Lite', value: 'veo-3.1-lite-generate-001', type: 'sora' as const, description: 'Xima 正式 Veo 3.1 Lite，异步模式，固定 8 秒' },
+  { name: 'Veo 3.0', value: 'veo-3.0-generate-001', type: 'sora' as const, description: 'Xima 正式 Veo 3.0，异步模式，固定 8 秒' },
 ];

@@ -20,10 +20,10 @@ import {
   VideoDuration,
 } from '../types/model';
 import { normalizeChatModelId } from './modelIdUtils';
+import { getCurrentApiKey, setCurrentApiKey } from './currentPlatformService';
 
 // localStorage 键名
 const STORAGE_KEY = 'bigbanana_model_registry';
-const API_KEY_STORAGE_KEY = 'antsk_api_key';
 
 // 规范化 URL（去尾部斜杠、转小写）用于去重
 const normalizeBaseUrl = (url: string): string => url.trim().replace(/\/+$/, '').toLowerCase();
@@ -42,7 +42,7 @@ const getDefaultState = (): ModelRegistryState => ({
   providers: [...BUILTIN_PROVIDERS],
   models: [...ALL_BUILTIN_MODELS],
   activeModels: { ...DEFAULT_ACTIVE_MODELS },
-  globalApiKey: localStorage.getItem(API_KEY_STORAGE_KEY) || undefined,
+  globalApiKey: getCurrentApiKey() || undefined,
 });
 
 /**
@@ -61,13 +61,26 @@ export const loadRegistry = (): ModelRegistryState => {
         'veo',
         'veo-3.1',
         'veo-r2v',
+        'veo_3_1-fast',
+        'veo_3_1-fast-4K',
         'veo_3_0_r2v_fast_portrait',
         'veo_3_0_r2v_fast_landscape',
         'veo_3_1_t2v_fast_landscape',
         'veo_3_1_t2v_fast_portrait',
         'veo_3_1_i2v_s_fast_fl_landscape',
         'veo_3_1_i2v_s_fast_fl_portrait',
+        'sora-2',
+        'doubao-seedance-1-5-pro',
       ];
+      const legacyXimaImageModelIds = [
+        'xima-doubao-seedream-5-0-260128',
+      ];
+      const deprecatedImageModelIds = [
+        'xima-doubao-seedream-5-0-260128',
+        'gpt-image-1.5',
+        'gpt-image-1-mini',
+      ];
+      const legacyXimaVideoModelIds = ['sora-2'];
 
       // 兼容旧版本：activeModels 可能缺少 audio 字段
       parsed.activeModels = {
@@ -190,6 +203,9 @@ export const loadRegistry = (): ModelRegistryState => {
       // 清理旧的已废弃视频模型
       const modelCountBefore = parsed.models.length;
       parsed.models = parsed.models.filter(
+        m => !(m.type === 'image' && m.isBuiltIn && deprecatedImageModelIds.includes(m.id))
+      );
+      parsed.models = parsed.models.filter(
         m => !(m.type === 'video' && deprecatedVideoModelIds.includes(m.id))
       );
       // Clean legacy AntSK built-in alias model entries:
@@ -213,15 +229,26 @@ export const loadRegistry = (): ModelRegistryState => {
         return !isLegacyAntskDoubaoAlias;
       });
       const modelsRemoved = modelCountBefore - parsed.models.length;
+      let activeModelMigrated = false;
+
+      // 迁移激活图片模型：保留显式 Gemini 选择，只把旧 Xima Doubao 默认迁到当前 image2 默认。
+      if (legacyXimaImageModelIds.includes(parsed.activeModels.image)) {
+        parsed.activeModels.image = DEFAULT_ACTIVE_MODELS.image;
+        activeModelMigrated = true;
+      }
 
       // 迁移激活视频模型
-      let activeModelMigrated = false;
+      if (legacyXimaVideoModelIds.includes(parsed.activeModels.video)) {
+        parsed.activeModels.video = DEFAULT_ACTIVE_MODELS.video;
+        activeModelMigrated = true;
+      }
+
       if (
         deprecatedVideoModelIds.includes(parsed.activeModels.video) ||
         parsed.activeModels.video === 'veo_3_1' ||
         parsed.activeModels.video?.startsWith('veo_3_1_')
       ) {
-        parsed.activeModels.video = 'veo_3_1-fast';
+        parsed.activeModels.video = 'veo-3.1-fast-generate-001';
         activeModelMigrated = true;
       }
 
@@ -246,7 +273,7 @@ export const loadRegistry = (): ModelRegistryState => {
       });
       
       // 同步全局 API Key
-      parsed.globalApiKey = localStorage.getItem(API_KEY_STORAGE_KEY) || parsed.globalApiKey;
+      parsed.globalApiKey = getCurrentApiKey() || parsed.globalApiKey;
       
       registryState = parsed;
 
@@ -397,8 +424,7 @@ export const getModels = (type?: ModelType): ModelDefinition[] => {
     // Video model ordering:
     // 1) non-Volcengine models first
     // 2) built-in before custom within each group
-    // 3) keep sora-2 pinned to top of non-Volcengine built-ins
-    // 4) otherwise preserve relative order
+    // 3) otherwise preserve relative order
     if (type === 'video') {
       const providersById = new Map(state.providers.map((provider) => [provider.id, provider]));
       const isVolcengineModel = (model: ModelDefinition): boolean => {
@@ -421,10 +447,6 @@ export const getModels = (type?: ModelType): ModelDefinition[] => {
           const aBuiltInPriority = a.model.isBuiltIn ? 0 : 1;
           const bBuiltInPriority = b.model.isBuiltIn ? 0 : 1;
           if (aBuiltInPriority !== bBuiltInPriority) return aBuiltInPriority - bBuiltInPriority;
-
-          const aSoraPriority = a.model.id === 'sora-2' ? 0 : 1;
-          const bSoraPriority = b.model.id === 'sora-2' ? 0 : 1;
-          if (aSoraPriority !== bSoraPriority) return aSoraPriority - bSoraPriority;
 
           return a.index - b.index;
         })
@@ -623,7 +645,7 @@ export const toggleModelEnabled = (id: string, enabled: boolean): boolean => {
  * 获取全局 API Key
  */
 export const getGlobalApiKey = (): string | undefined => {
-  return loadRegistry().globalApiKey || localStorage.getItem(API_KEY_STORAGE_KEY) || undefined;
+  return loadRegistry().globalApiKey || getCurrentApiKey() || undefined;
 };
 
 /**
@@ -631,8 +653,8 @@ export const getGlobalApiKey = (): string | undefined => {
  */
 export const setGlobalApiKey = (apiKey: string): void => {
   const state = loadRegistry();
-  state.globalApiKey = apiKey;
-  localStorage.setItem(API_KEY_STORAGE_KEY, apiKey);
+  state.globalApiKey = apiKey || undefined;
+  setCurrentApiKey(apiKey);
   saveRegistry(state);
 };
 

@@ -1,0 +1,106 @@
+{
+  "schemaVersion": 1,
+  "layer": "B-W",
+  "target": "xiaoshou-final-forest-bridge",
+  "status": "defined",
+  "requiresLayerA": true,
+  "layerAVerdictPath": "docs/plans/video-generation-official-pack-continuity/artifacts-keyframe-pivot/phase-alpha/character-asset-pack-v1/layer-A-verdict.json",
+  "blockedBehavior": {
+    "ifMissingLayerA": "Write blocked-run.json and do not call provider.",
+    "ifLayerAFails": "Write blocked-run.json and do not call provider."
+  },
+  "providerPolicy": {
+    "phase": "alpha-doc",
+    "realProviderCallsAllowed": false,
+    "primaryImageModel": "doubao-seedream-4-5-251128",
+    "fallbackImageModels": [
+      "doubao-seedream-5-0-260128"
+    ]
+  },
+  "sourceAssets": {
+    "targetStoryboard": "docs/plans/video-generation-official-pack-continuity/artifacts-video-quality-research/target-pack-v1/target-storyboard.png",
+    "officialSource": "docs/plans/video-generation-official-pack-continuity/artifacts-video-quality-research/target-pack-v1/official-source.png",
+    "officialTurnaround": "docs/plans/video-generation-official-pack-continuity/artifacts-video-quality-research/target-pack-v1/official-turnaround.png",
+    "layerAAssetDir": "docs/plans/video-generation-official-pack-continuity/artifacts-keyframe-pivot/phase-alpha/character-asset-pack-v1"
+  },
+  "acceptanceCriteria": [
+    "9 cells are the same Xiaoshou identity.",
+    "9 cells form a clear temporal sequence from approach, peek, bridge interaction, cautious movement, and rest.",
+    "No text, labels, UI borders, comic panel markings, or split-screen artifacts.",
+    "Forest stream, mossy rocks, and wooden bridge scene remain recognizable.",
+    "The grid can be used as a semantic storyboard, not only a character turnaround sheet."
+  ],
+  "runs": [
+    {
+      "id": "storyboard-grid-seedream-v1",
+      "model": "doubao-seedream-4-5-251128",
+      "outputPath": "docs/plans/video-generation-official-pack-continuity/artifacts-keyframe-pivot/phase-alpha/storyboard-grid-v1/storyboard-grid.png",
+      "manifestPath": "docs/plans/video-generation-official-pack-continuity/artifacts-keyframe-pivot/phase-alpha/storyboard-grid-v1/storyboard-grid-manifest.json",
+      "prompt": "Generate one clean 3x3 storyboard grid for a 15-second forest stream wooden bridge scene. Each cell is one sequential shot of the same Xiaoshou character. Use the supplied Layer A character assets as identity lock and the target storyboard as scene lock. The nine cells must read left-to-right, top-to-bottom as time passing. No labels, no panel numbers, no speech bubbles, no UI border emphasis. Preserve Xiaoshou's mint-green plush body, green eyes, cream face, pink cheeks and paws, cheek marks, white daisy, and gold ear ring in every cell.",
+      "referenceAssets": [
+        "targetStoryboard",
+        "officialSource",
+        "officialTurnaround",
+        "layerAAssetDir/asset-front.png",
+        "layerAAssetDir/asset-pose-peek.png",
+        "layerAAssetDir/asset-pose-rest.png"
+      ],
+      "expectedTemporalBeats": [
+        "establishing view of forest stream and bridge",
+        "Xiaoshou appears near mossy rocks",
+        "cautious peek toward bridge",
+        "small step forward",
+        "brief pause at bridge edge",
+        "looks across stream",
+        "tiny lean or blink",
+        "settles beside bridge",
+        "calm ending frame"
+      ]
+    },
+    {
+      "id": "storyboard-grid-regenerate-v2",
+      "model": "doubao-seedream-5-0-260128",
+      "outputPath": "docs/plans/video-generation-official-pack-continuity/artifacts-keyframe-pivot/phase-alpha/storyboard-grid-v1/storyboard-grid-regenerate-v2.png",
+      "manifestPath": "docs/plans/video-generation-official-pack-continuity/artifacts-keyframe-pivot/phase-alpha/storyboard-grid-v1/storyboard-grid-regenerate-v2-manifest.json",
+      "prompt": "Regenerate the 3x3 storyboard grid with stricter identity preservation. Same Xiaoshou in all nine cells, same plush material and accessories, same forest stream wooden bridge location. Reduce motion complexity if needed. Avoid comic styling, UI grid labels, text, split-screen artifacts, and character redesign.",
+      "referenceAssets": [
+        "targetStoryboard",
+        "officialSource",
+        "officialTurnaround",
+        "layerAAssetDir/asset-front.png",
+        "layerAAssetDir/asset-three-quarter.png",
+        "layerAAssetDir/asset-pose-walk.png"
+      ],
+      "regenerateWhen": [
+        "storyboard-grid-seedream-v1 fails identity consistency",
+        "storyboard-grid-seedream-v1 includes labels or comic marks",
+        "storyboard-grid-seedream-v1 does not read as a temporal sequence"
+      ]
+    },
+    {
+      "id": "storyboard-grid-single-panel-stitch-v1",
+      "model": "doubao-seedream-4-5-251128",
+      "outputPath": "docs/plans/video-generation-official-pack-continuity/artifacts-keyframe-pivot/phase-alpha/storyboard-grid-v1/storyboard-grid-single-panel-stitch.png",
+      "manifestPath": "docs/plans/video-generation-official-pack-continuity/artifacts-keyframe-pivot/phase-alpha/storyboard-grid-v1/storyboard-grid-single-panel-stitch-manifest.json",
+      "prompt": "Create nine individual storyboard panels using the same Xiaoshou identity and then stitch them into a clean 3x3 image. The final grid must have no text, no visible UI labels, and no comic panel numbers. Each cell should be a simple temporal beat in the same forest stream wooden bridge scene. Identity consistency is more important than action complexity.",
+      "referenceAssets": [
+        "targetStoryboard",
+        "officialSource",
+        "officialTurnaround",
+        "layerAAssetDir/asset-front.png",
+        "layerAAssetDir/asset-side.png",
+        "layerAAssetDir/asset-pose-peek.png",
+        "layerAAssetDir/asset-pose-rest.png"
+      ],
+      "regenerateWhen": [
+        "direct grid generation treats the storyboard as a collage",
+        "direct grid generation cannot keep all nine cells on identity"
+      ]
+    }
+  ],
+  "manualVerdict": {
+    "required": true,
+    "verdictPath": "docs/plans/video-generation-official-pack-continuity/artifacts-keyframe-pivot/phase-alpha/storyboard-grid-v1/layer-B-W-verdict.json",
+    "passRequirement": "A W-path grid passes only if it is a clean temporal storyboard and all nine cells preserve Xiaoshou identity."
+  }
+}

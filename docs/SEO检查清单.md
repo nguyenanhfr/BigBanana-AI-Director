@@ -237,16 +237,15 @@ http://localhost:3000/sitemap.xml
 - sitemap.xml: `/sitemap.xml`
 
 ### 联系方式
-- 官网: https://tree456.com
-- 产品页: https://bigbanana.tree456.com
-- API 购买: https://api.antsk.cn
+- 官网: https://rebuild.xima.ai
+- 产品默认入口: https://rebuild.xima.ai
+- 其他帮助 / 注册 / 充值 / 下载入口: 参见 `docs/xima-branding-assets-checklist.md`
 
 ---
 
 **检查清单版本**: 1.0  
 **最后更新**: 2025-12-18  
 **状态**: ✅ 已完成基础配置
-
 
 
 

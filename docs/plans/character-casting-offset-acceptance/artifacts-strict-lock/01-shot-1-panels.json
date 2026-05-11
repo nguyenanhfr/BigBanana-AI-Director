@@ -1,0 +1,26 @@
+[
+  {
+    "index": 0,
+    "shotSize": "大全景",
+    "cameraAngle": "低位斜侧",
+    "description": "At dusk, the same locked-design little beast dashes diagonally along the shallow creek toward frame right, golden water sparkling beneath quiet forest shadows."
+  },
+  {
+    "index": 1,
+    "shotSize": "中景",
+    "cameraAngle": "贴水跟拍",
+    "description": "From a water-level tracking view, the same little beast splashes into the creek, slips comically, and flails forward as droplets burst across the foreground."
+  },
+  {
+    "index": 2,
+    "shotSize": "近景",
+    "cameraAngle": "平视斜侧",
+    "description": "Still facing right, the same little beast regains balance in the stream, plants feet wide, and puts paws on hips with a stubborn, embarrassed grin."
+  },
+  {
+    "index": 3,
+    "shotSize": "中大全景",
+    "cameraAngle": "低位微仰",
+    "description": "A slow push-in with slight upward tilt reveals the old wooden bridge and silent giant tree ahead as the same little beast sobers and steps toward them."
+  }
+]

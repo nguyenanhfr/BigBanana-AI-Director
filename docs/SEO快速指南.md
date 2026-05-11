@@ -1,5 +1,7 @@
 # SEO 优化 - 快速开始指南
 
+> 当前指南默认站点是 `https://rebuild.xima.ai`，对应品牌是 `Xima AI Director`。
+
 ## ✅ 已完成的优化
 
 ### 1. HTML Meta 标签
@@ -47,7 +49,7 @@
 ## 📁 文件位置
 
 ```
-BigBanana-AI-Director/
+Xima-AI-Director/
 ├── index.html              # 主页（已添加 SEO 标签）
 ├── public/
 │   ├── robots.txt         # 爬虫规则
@@ -146,14 +148,13 @@ A: 修改 `index.html` 后需要刷新浏览器（Ctrl+F5 强制刷新）。
 ## 📞 获取帮助
 
 - 查看详细报告: `docs/SEO优化报告.md`
-- 官网: https://tree456.com
-- 产品页: https://bigbanana.tree456.com
+- 官网: https://rebuild.xima.ai
+- 产品页: https://rebuild.xima.ai
 
 ---
 
 **文档更新**: 2025-12-18  
 **版本**: v1.0
-
 
 
 

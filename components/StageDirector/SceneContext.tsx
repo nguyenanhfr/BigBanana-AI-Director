@@ -1,6 +1,7 @@
 import React from 'react';
 import { MapPin, User, Clock, X, Shirt, Edit2, Package } from 'lucide-react';
 import { Shot, Character, Scene, Prop } from '../../types';
+import { getCharacterCanonicalImage, isCharacterCastingLocked } from '../../services/characterCastingService';
 
 interface SceneContextProps {
   shot: Shot;
@@ -102,6 +103,8 @@ const SceneContext: React.FC<SceneContextProps> = ({
             {characters.map(char => {
               const hasVars = char.variations && char.variations.length > 0;
               const selectedVarId = shot.characterVariations?.[char.id];
+              const previewImage = getCharacterCanonicalImage(char) || char.referenceImage;
+              const hasOfficialCasting = isCharacterCastingLocked(char);
               
               return (
                 <div 
@@ -110,11 +113,18 @@ const SceneContext: React.FC<SceneContextProps> = ({
                 >
                   <div className="flex items-center gap-2">
                     <div className="w-6 h-6 rounded-full bg-[var(--border-secondary)] overflow-hidden flex-shrink-0">
-                      {char.referenceImage && (
-                        <img src={char.referenceImage} className="w-full h-full object-cover" alt={char.name} />
+                      {previewImage && (
+                        <img src={previewImage} className="w-full h-full object-cover" alt={char.name} />
                       )}
                     </div>
-                    <span className="text-[11px] text-[var(--text-secondary)] font-medium">{char.name}</span>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="text-[11px] text-[var(--text-secondary)] font-medium truncate">{char.name}</span>
+                      {hasOfficialCasting && (
+                        <span className="text-[9px] font-mono px-1 py-0.5 rounded bg-[var(--accent-bg)] text-[var(--accent-text)] border border-[var(--accent-border)] shrink-0">
+                          角色定妆
+                        </span>
+                      )}
+                    </div>
                   </div>
                   
                   <div className="flex items-center gap-1">

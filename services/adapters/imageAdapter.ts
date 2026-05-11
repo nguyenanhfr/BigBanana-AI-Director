@@ -5,6 +5,7 @@
 
 import { ImageModelDefinition, ImageGenerateOptions, AspectRatio } from '../../types/model';
 import { getApiKeyForModel, getApiBaseUrlForModel, getActiveImageModel } from '../modelRegistry';
+import { imageReferenceToFile } from '../ai/apiCore';
 import {
   getImageApiFormat,
   getDefaultImageEndpoint,
@@ -100,23 +101,6 @@ const truncatePromptToMaxChars = (
   };
 };
 
-const dataUrlToImageFile = (dataUrl: string, filename: string): File | null => {
-  const match = dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
-  if (!match) return null;
-
-  try {
-    const mimeType = match[1];
-    const binary = atob(match[2]);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i += 1) {
-      bytes[i] = binary.charCodeAt(i);
-    }
-    return new File([bytes], filename, { type: mimeType });
-  } catch {
-    return null;
-  }
-};
-
 const extractImageFromOpenAiResponse = (response: any): string | null => {
   const first = response?.data?.[0];
   if (!first) return null;
@@ -201,13 +185,12 @@ export const callImageApi = async (
   if (apiFormat === 'openai') {
     const hasReferenceImages = Boolean(options.referenceImages?.length);
     const resolvedEndpoint = resolveOpenAiImageEndpoint(endpoint, hasReferenceImages);
-    const openAiSize = mapAspectRatioToOpenAiImageSize(aspectRatio);
+    const openAiSize = mapAspectRatioToOpenAiImageSize(aspectRatio, activeModel);
 
     const response = await retryOperation(async () => {
       let res: Response;
       if (hasReferenceImages) {
-        const files = (options.referenceImages || [])
-          .map((img, index) => dataUrlToImageFile(img, `reference-${index + 1}.png`))
+        const files = (await Promise.all((options.referenceImages || []).map((img, index) => imageReferenceToFile(img, `reference-${index + 1}.png`))))
           .filter((file): file is File => Boolean(file));
 
         if (files.length === 0) {

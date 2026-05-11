@@ -10,8 +10,12 @@ import {
   NineGridData,
   StoryboardGridPanelCount,
   DubbingMode,
+  StageContractSourceAssetRef,
+  StageContractPolicyMetadata,
+  VideoReferenceInput,
+  RoleToStoryboardAcceptance,
 } from '../../types';
-import { generateImage, generateVideo, generateActionSuggestion, optimizeKeyframePrompt, optimizeBothKeyframes, enhanceKeyframePrompt, splitShotIntoSubShots, generateNineGridPanels, translateNineGridPanels, reviseNineGridPanelsByInstruction, generateNineGridImage, getNegativePrompt, compressPromptWithLLM, generateDubbingAudio } from '../../services/aiService';
+import { generateImage, generateVideo, generateActionSuggestion, optimizeKeyframePrompt, optimizeBothKeyframes, enhanceKeyframePrompt, splitShotIntoSubShots, generateNineGridPanels, translateNineGridPanels, reviseNineGridPanelsByInstruction, buildNineGridImageRequest, generateNineGridImage, getNegativePrompt, compressPromptWithLLM, generateDubbingAudio, isSeedanceOfficialRoleVideoModel, optimizeSeedanceOfficialVideoReferencesForSubmit } from '../../services/aiService';
 import { 
   getRefImagesForShot, 
   getPropsInfoForShot,
@@ -30,8 +34,11 @@ import {
   buildPromptFromNineGridPanel,
   cropPanelFromNineGrid,
   ensureNineGridVideoPromptGuardrails,
+  resolveStoryboardGridVideoReferences,
   resolveVideoModelRouting,
-  routeVideoFrameInputs
+  routeVideoFrameInputs,
+  buildVideoIdentityAnchorPrompt,
+  type VideoIdentityAnchorStatus,
 } from './utils';
 import { DEFAULTS, resolveStoryboardGridLayout } from './constants';
 import EditModal from './EditModal';
@@ -40,16 +47,54 @@ import ShotWorkbench from './ShotWorkbench';
 import ImagePreviewModal from './ImagePreviewModal';
 import { findSceneByIdCompat } from '../../services/storyboardIdUtils';
 import NineGridPreview from './NineGridPreview';
+import GenerationAuditPanel from './GenerationAuditPanel';
 import { useAlert } from '../GlobalAlert';
 import { AspectRatioSelector } from '../AspectRatioSelector';
-import { getUserAspectRatio, setUserAspectRatio, getModelById, getActiveImageModel, getActiveAudioModel } from '../../services/modelRegistry';
+import { getUserAspectRatio, setUserAspectRatio, getModelById, getActiveImageModel, getActiveAudioModel, getActiveVideoModel } from '../../services/modelRegistry';
 import { persistVideoReference } from '../../services/videoStorageService';
 import { runKeyframePreflight, runVideoPreflight, formatLintIssues } from '../../services/promptLintService';
-import { assessShotQuality, getProjectAverageQualityScore } from '../../services/qualityAssessmentService';
+import { assessShotQuality, getProjectAverageQualityScore, QUALITY_SCHEMA_VERSION } from '../../services/qualityAssessmentService';
 import { assessShotQualityWithLLM } from '../../services/qualityAssessmentV2Service';
+import { QUALITY_V2_SCHEMA_VERSION } from '../../services/qualityAssessmentV2Policy';
+import { shouldAssessShotAsStoryboardGrid } from '../../services/qualityAssessmentModeService';
 import { updatePromptWithVersion } from '../../services/promptVersionService';
 import { resolvePromptTemplateConfig } from '../../services/promptTemplateService';
-import { toFriendlyModerationMessage } from '../../services/errorMessageService';
+import {
+  summarizeProviderError,
+  toFriendlyModerationMessage,
+  toFriendlyProviderErrorMessage,
+} from '../../services/errorMessageService';
+import {
+  formatOfficialKeyframeIdentityLockForPrompt,
+  formatCharacterIdentityBriefsForPrompt,
+  formatIdentityShapeGuardsForPrompt,
+  guardStoryboardPanelsForOfficialRoles,
+  getIdentityShapeGuardsForShot,
+  getStoryboardIdentityShapeGuardsForShot,
+  getLowReadinessCharacterNamesForShot,
+  getShotCharacterIdentityBriefs,
+} from '../../services/characterConsistencyService';
+import { isCharacterCastingLocked } from '../../services/characterCastingService';
+import {
+  generateAssetLockedKeyframeImage,
+} from '../../services/browserAssetLockedStoryboardService';
+import { approveStageContractPolicy, buildStageContractPolicy } from '../../services/stageContractService';
+import {
+  buildShotAssetBundle,
+  type ShotAssetBundle,
+} from '../../services/shotAssetContractService';
+import {
+  buildAudioAuditSummary,
+  buildGenerationAuditSummary,
+  buildKeyframeAuditSnapshot,
+  buildLightweightPromptSourceRecord,
+  buildStoryboardImageAuditSnapshot,
+  buildVideoAuditSnapshot,
+  prepareKeyframeGenerationRequest,
+  prepareStoryboardImageGenerationRequest,
+  prepareVideoGenerationRequest,
+  type GenerationAuditSnapshot,
+} from '../../services/generationAuditService';
 
 interface Props {
   project: ProjectState;
@@ -57,6 +102,26 @@ interface Props {
   onApiKeyError?: (error: any) => boolean;
   onGeneratingChange?: (isGenerating: boolean) => void;
 }
+
+const formatRoleToStoryboardRiskWarning = (
+  acceptance?: RoleToStoryboardAcceptance
+): string | undefined => {
+  if (!acceptance || acceptance.status === 'approved') return undefined;
+
+  const riskyPanels = acceptance.panelFindings
+    .filter((finding) => finding.status !== 'approved')
+    .slice(0, 4)
+    .map((finding) => {
+      const reasons = finding.reasons.join('/') || finding.status;
+      return `${finding.panelIndex}: ${reasons}`;
+    })
+    .join('；');
+  const prefix = acceptance.status === 'rejected'
+    ? '自动检测认为当前九宫存在角色一致性风险'
+    : '自动检测认为当前九宫角色可见性需要复核';
+
+  return `${prefix}${riskyPanels ? `：${riskyPanels}` : ''}。如果你已经人工确认角色形体、识别点和镜头需求可以接受，可以继续确认通过。`;
+};
 
 const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError, onGeneratingChange }) => {
   const { showAlert } = useAlert();
@@ -70,6 +135,7 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
   const [isNineGridTranslating, setIsNineGridTranslating] = useState(false); // 是否正在翻译九宫格描述
   const [isNineGridRevising, setIsNineGridRevising] = useState(false); // 是否正在按指令改写九宫格描述
   const [showNineGrid, setShowNineGrid] = useState(false); // 是否显示九宫格预览弹窗
+  const [generationAudit, setGenerationAudit] = useState<GenerationAuditSnapshot | null>(null);
   const [toastMessage, setToastMessage] = useState('');
   
   // 关键帧生成使用的横竖屏比例（从持久化配置读取）
@@ -97,9 +163,10 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
     () => resolvePromptTemplateConfig(project.promptTemplateOverrides),
     [project.promptTemplateOverrides]
   );
+  const resolvedDefaultVideoModelId = getActiveVideoModel()?.id || DEFAULTS.videoModel;
 
   const getModelDefaultDuration = (modelId?: string): number => {
-    const model = getModelById(modelId || DEFAULTS.videoModel) as any;
+    const model = getModelById(modelId || resolvedDefaultVideoModelId) as any;
     const duration = model?.params?.defaultDuration;
     return typeof duration === 'number' && Number.isFinite(duration) ? duration : 8;
   };
@@ -152,8 +219,9 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
     const moderationMessage = toFriendlyModerationMessage(rawMessage, {
       includeUnknownReasonCode: import.meta.env.DEV,
     });
+    const providerMessage = toFriendlyProviderErrorMessage(rawMessage);
 
-    let normalizedMessage = moderationMessage || rawMessage;
+    let normalizedMessage = moderationMessage || providerMessage || rawMessage;
     if (!normalizedMessage) {
       if (status === 400) {
         normalizedMessage = '提示词可能被风控拦截，请修改提示词后重试。';
@@ -169,6 +237,357 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
     }
 
     return normalizedMessage || fallback;
+  };
+
+  const getShotHasOfficialCasting = (shot: Shot): boolean =>
+    (shot.characters || []).some((charId) => {
+      const character = project.scriptData?.characters?.find((item) => String(item.id) === String(charId));
+      return isCharacterCastingLocked(character);
+    });
+
+  const hasApprovedStoryboardGridAnchor = (shot: Shot, videoInputMode: 'keyframes' | 'storyboard-grid' = shot.videoInputMode || 'keyframes'): boolean =>
+    Boolean(
+      videoInputMode === 'storyboard-grid' &&
+      shot.nineGrid?.status === 'completed' &&
+      shot.nineGrid?.imageUrl &&
+      shot.nineGrid.contractPolicy?.reviewStatus === 'approved'
+    );
+
+  const resolveVideoIdentityAnchorStatus = (shot: Shot, isNineGridMode: boolean): VideoIdentityAnchorStatus => {
+    const startKf = shot.keyframes?.find(k => k.type === 'start');
+    const hasReviewedGridAnchor = Boolean(isNineGridMode && hasApprovedStoryboardGridAnchor(shot, 'storyboard-grid'));
+    const hasReviewedStartFrameAnchor = Boolean(
+      startKf?.imageUrl &&
+      startKf.contractPolicy?.reviewStatus === 'approved' &&
+      (!isNineGridMode || startKf.imageUrl !== shot.nineGrid?.imageUrl)
+    );
+
+    if (hasReviewedGridAnchor || hasReviewedStartFrameAnchor) {
+      return 'sent-reviewed-frame';
+    }
+
+    return getShotHasOfficialCasting(shot) ? 'prompt-only' : 'missing';
+  };
+
+  const resolveSentVideoFrameReferences = (shot: Shot, isNineGridMode: boolean) => {
+    const startKf = shot.keyframes?.find(k => k.type === 'start');
+    if (isNineGridMode) return [];
+    if (!startKf?.imageUrl) return [];
+
+    if (startKf.contractPolicy?.reviewStatus === 'approved') {
+      const sourceAssetId = startKf.id || `kf-${shot.id}-start`;
+      return [{
+        providerField: 'startImageBase64' as const,
+        reference: {
+          id: sourceAssetId,
+          sourceAssetId,
+          role: 'keyframe' as const,
+          authority: 'approved-visual-anchor',
+          reviewStatus: 'approved',
+          selected: true,
+        },
+      }];
+    }
+
+    return [];
+  };
+
+  const resolveVideoReferenceInputs = (
+    shot: Shot,
+    routedFrames: { startImage?: string; endImage?: string },
+    isNineGridMode: boolean
+  ): VideoReferenceInput[] => {
+    const startKf = shot.keyframes?.find(k => k.type === 'start');
+    const endKf = shot.keyframes?.find(k => k.type === 'end');
+
+    return [
+      routedFrames.startImage
+        ? {
+            role: 'first_frame' as const,
+            image: routedFrames.startImage,
+            sourceAssetId: startKf?.id || `kf-${shot.id}-start`,
+            reviewStatus: startKf?.contractPolicy?.reviewStatus || 'pending-review',
+          }
+        : undefined,
+      routedFrames.endImage
+        ? {
+            role: 'last_frame' as const,
+            image: routedFrames.endImage,
+            sourceAssetId: endKf?.id || `kf-${shot.id}-end`,
+            reviewStatus: endKf?.contractPolicy?.reviewStatus || 'pending-review',
+          }
+        : undefined,
+    ].filter(Boolean) as VideoReferenceInput[];
+  };
+
+  const buildVideoOfficialCastingPrompt = (
+    basePrompt: string,
+    shot: Shot,
+    identityAnchorStatus: VideoIdentityAnchorStatus = 'prompt-only'
+  ): string => {
+    if (!getShotHasOfficialCasting(shot)) return basePrompt;
+    const identityShapeGuards = getIdentityShapeGuardsForShot(shot, project.scriptData);
+
+    return buildVideoIdentityAnchorPrompt(
+      basePrompt,
+      true,
+      identityAnchorStatus,
+      identityShapeGuards
+    );
+  };
+
+  const buildVideoGenerationAuditSnapshot = async (
+    shot: Shot,
+    aspectRatio: AspectRatio,
+    duration: VideoDuration,
+    selectedModelInput: string
+  ): Promise<GenerationAuditSnapshot> => {
+    const selectedModel = selectedModelInput || shot.videoModel || resolvedDefaultVideoModelId;
+    const selectedModelRouting = resolveVideoModelRouting(selectedModel);
+    const startKf = shot.keyframes?.find(k => k.type === 'start');
+    const endKf = shot.keyframes?.find(k => k.type === 'end');
+    const videoInputMode = shot.videoInputMode || getRecommendedVideoInputMode(selectedModel);
+    const visualStyle = project.visualStyle || project.scriptData?.visualStyle || 'live-action';
+    const projectLanguage = project.language || project.scriptData?.language || '中文';
+    const isNineGridMode = videoInputMode === 'storyboard-grid' && hasApprovedStoryboardGridAnchor(shot, videoInputMode);
+    const rawRoutedFrames = routeVideoFrameInputs(
+      selectedModel,
+      startKf?.imageUrl,
+      endKf?.imageUrl,
+      videoInputMode
+    );
+    const routedFrames = isNineGridMode
+      ? {
+          ...rawRoutedFrames,
+          startImage: undefined,
+          endImage: undefined,
+          ignoredEndFrame: !!endKf?.imageUrl,
+        }
+      : rawRoutedFrames;
+    const videoReferences = isNineGridMode
+      ? await resolveStoryboardGridVideoReferences(shot.nineGrid)
+      : resolveVideoReferenceInputs(shot, routedFrames, false);
+
+    let videoPrompt = (shot.interval?.videoPrompt || '').trim();
+    if (!videoPrompt) {
+      videoPrompt = buildVideoPrompt(
+        shot.actionSummary,
+        shot.cameraMovement,
+        selectedModel,
+        projectLanguage,
+        visualStyle,
+        isNineGridMode ? shot.nineGrid : undefined,
+        duration,
+        {
+          hasStartFrame: !!routedFrames.startImage,
+          hasEndFrame: !!routedFrames.endImage,
+        },
+        promptTemplates
+      );
+    }
+    const identityAnchorStatus = resolveVideoIdentityAnchorStatus(shot, Boolean(isNineGridMode));
+    videoPrompt = buildVideoOfficialCastingPrompt(videoPrompt, shot, identityAnchorStatus);
+    if (isNineGridMode) {
+      const panelCountForGuard = shot.nineGrid?.layout?.panelCount || shot.nineGrid?.panels?.length || 9;
+      videoPrompt = ensureNineGridVideoPromptGuardrails(videoPrompt, panelCountForGuard, projectLanguage, promptTemplates);
+    }
+
+    const selectedModelConfig = (getModelById(selectedModelInput) || getModelById(selectedModel)) as any;
+    const preflightResult = runVideoPreflight({
+      prompt: videoPrompt,
+      inputMode: isNineGridMode ? 'storyboard-grid' : 'keyframes',
+      hasStartFrame: !!routedFrames.startImage,
+      hasEndFrame: !!routedFrames.endImage,
+      referenceImageCount: videoReferences.length,
+      modelId: selectedModel,
+      supportsEndFrame: selectedModelRouting.supportsEndFrame,
+      aspectRatio,
+      supportedAspectRatios: selectedModelConfig?.params?.supportedAspectRatios,
+      duration,
+      supportedDurations: selectedModelConfig?.params?.supportedDurations,
+    });
+    const videoAssetBundle = buildShotAssetBundle(shot, project.scriptData, 5);
+    const identityShapeGuards = getIdentityShapeGuardsForShot(shot, project.scriptData);
+    const promptLength = Array.from(videoPrompt).length;
+
+    return buildVideoAuditSnapshot({
+      shotId: shot.id,
+      prompt: videoPrompt,
+      promptSource: shot.interval?.videoPrompt ? 'edited' : 'generated',
+      modelId: selectedModel,
+      providerId: selectedModelConfig?.providerId,
+      modelRouting: selectedModelRouting,
+      routedFrames,
+      providerReferences: videoReferences,
+      sentFrameReferences: resolveSentVideoFrameReferences(shot, Boolean(isNineGridMode)),
+      candidateReferences: videoAssetBundle.selectedReferences,
+      preflightIssues: [
+        ...preflightResult.issues,
+        ...(promptLength > 5000
+          ? [{
+              code: 'prompt-may-compress-before-send',
+              severity: 'warning' as const,
+              message: 'Prompt is longer than the current generation threshold and may be compressed before provider call.',
+              suggestion: 'Open the prompt editor or shorten scene constraints if exact prompt parity is required.',
+            }]
+          : []),
+      ],
+      officialPackConstraintInPrompt: getShotHasOfficialCasting(shot),
+      identityShapeGuards,
+    });
+  };
+
+  const openVideoGenerationAudit = async (
+    aspectRatio: AspectRatio,
+    duration: VideoDuration,
+    modelId: string
+  ) => {
+    if (!activeShot) return;
+    try {
+      setGenerationAudit(await buildVideoGenerationAuditSnapshot(activeShot, aspectRatio, duration, modelId));
+    } catch (error: any) {
+      showAlert(`视频生成审计准备失败: ${error.message || error}`, { type: 'error' });
+    }
+  };
+
+  const buildStoryboardImageGenerationAuditSnapshot = (
+    shot: Shot,
+    panels: NineGridPanel[],
+    options?: { repairMode?: boolean }
+  ): GenerationAuditSnapshot => {
+    const layout = resolveStoryboardGridLayout(shot.nineGrid?.layout?.panelCount, panels.length);
+    const refResult = getRefImagesForShot(shot, project.scriptData);
+    const repairMode = !!options?.repairMode;
+    const visualStyle = project.visualStyle || project.scriptData?.visualStyle || 'live-action';
+    const characterIdentityBriefs = getShotCharacterIdentityBriefs(shot, project.scriptData);
+    const characterIdentityPromptPrefix = formatCharacterIdentityBriefsForPrompt(characterIdentityBriefs);
+    const identityShapeGuards = getStoryboardIdentityShapeGuardsForShot(shot, project.scriptData);
+    const identityShapeGuardPrompt = formatIdentityShapeGuardsForPrompt(identityShapeGuards);
+    const referencePackType = getShotReferencePackType(shot, refResult, repairMode);
+    const promptPrefix = [characterIdentityPromptPrefix, identityShapeGuardPrompt, repairMode
+      ? 'OFFICIAL CASTING REPAIR: Keep the current storyboard layout, panel semantics, and shot progression, but strongly repair all character identity drift back to the canonical official character look.'
+      : undefined].filter(Boolean).join('\n\n');
+    const storyboardImageRequest = buildNineGridImageRequest(
+      panels,
+      refResult.images,
+      visualStyle,
+      keyframeAspectRatio,
+      {
+        hasTurnaround: refResult.hasTurnaround,
+        panelCount: layout.panelCount,
+        promptPrefix,
+        referencePackType,
+        promptTemplates,
+      }
+    );
+
+    return buildStoryboardImageAuditSnapshot({
+      shotId: shot.id,
+      prompt: storyboardImageRequest.prompt,
+      negativePrompt: storyboardImageRequest.negativePrompt,
+      promptSource: 'generated',
+      modelId: getActiveImageModel()?.id || 'unknown',
+      renderer: 'model',
+      referencePackType,
+      identityShapeGuards,
+      selectedReferences: refResult.assetBundle.selectedReferences,
+      droppedReferences: refResult.assetBundle.droppedReferences,
+      panels,
+    });
+  };
+
+  const openStoryboardImageGenerationAudit = (panels: NineGridPanel[]) => {
+    if (!activeShot) return;
+    setGenerationAudit(buildStoryboardImageGenerationAuditSnapshot(activeShot, panels));
+  };
+
+  const buildKeyframeGenerationAuditSnapshot = (
+    shot: Shot,
+    type: 'start' | 'end',
+    repairMode: boolean = false
+  ): GenerationAuditSnapshot => {
+    const existingKf = shot.keyframes?.find(k => k.type === type);
+    const startKf = shot.keyframes?.find(k => k.type === 'start');
+    const rawBasePrompt = existingKf?.visualPrompt
+      ? extractBasePrompt(existingKf.visualPrompt, shot.actionSummary)
+      : shot.actionSummary;
+    const continuityHint = type === 'end' && startKf?.visualPrompt
+      ? `【连贯性约束】结束帧必须与起始帧保持同一角色身份、服装主体、场景锚点与光照逻辑，并在构图和动作结果上体现明确变化。起始帧参考：${extractBasePrompt(startKf.visualPrompt, shot.actionSummary).slice(0, 200)}`
+      : '';
+    let basePrompt = continuityHint && !rawBasePrompt.includes('【连贯性约束】')
+      ? `${rawBasePrompt}\n\n${continuityHint}`
+      : rawBasePrompt;
+    if (repairMode) {
+      basePrompt = `${basePrompt}\n\n【角色定妆重修】在保留当前镜头构图、景别、机位、动作节奏和场景关系的前提下，严格按角色定妆标准回拉角色。必须优先保持同一角色脸部身份、头身比例、服装主体、材质纹理、渲染风格、主色关系和标志性配件，避免跑脸、换材质、换画风。`;
+    }
+
+    const visualStyle = project.visualStyle || project.scriptData?.visualStyle || '3d-animation';
+    const negativePrompt = buildShotNegativePrompt(shot, visualStyle);
+    const propsInfo = getPropsInfoForShot(shot, project.scriptData);
+    let prompt = existingKf?.visualPrompt || buildKeyframePrompt(
+      basePrompt,
+      visualStyle,
+      shot.cameraMovement,
+      type,
+      propsInfo,
+      promptTemplates
+    );
+    const refResult = getRefImagesForShot(shot, project.scriptData);
+    const identityShapeGuards = getIdentityShapeGuardsForShot(shot, project.scriptData);
+    if (!existingKf?.visualPrompt && refResult.hasOfficialCharacterLock) {
+      const identityBriefs = getShotCharacterIdentityBriefs(shot, project.scriptData);
+      const identityPrompt = formatOfficialKeyframeIdentityLockForPrompt(identityBriefs, identityShapeGuards);
+      prompt = `${identityPrompt}\n\n${prompt}`;
+    }
+    const continuityReferenceImage =
+      repairMode && existingKf?.imageUrl
+        ? existingKf.imageUrl
+        : type === 'end' && startKf?.imageUrl
+          ? startKf.imageUrl
+          : undefined;
+    const activeImageModel = getActiveImageModel() as any;
+    const referencePackType = getShotReferencePackType(shot, refResult, repairMode);
+    const preflightResult = runKeyframePreflight({
+      prompt,
+      negativePrompt,
+      hasCharacters: (shot.characters?.length || 0) > 0,
+      frameType: type,
+      hasStartFrameImage: !!startKf?.imageUrl,
+      referenceImageCount: Math.min(5, new Set(
+        [...refResult.images, continuityReferenceImage]
+          .filter((img): img is string => !!img)
+          .map((img) => img.trim())
+          .filter(Boolean)
+      ).size),
+      aspectRatio: keyframeAspectRatio,
+      supportedAspectRatios: activeImageModel?.params?.supportedAspectRatios,
+    });
+
+    return buildKeyframeAuditSnapshot({
+      shotId: shot.id,
+      frameType: type,
+      repairMode,
+      prompt,
+      negativePrompt,
+      promptSource: existingKf?.visualPrompt ? 'edited' : 'generated',
+      modelId: getActiveImageModel()?.id || 'unknown',
+      aspectRatio: keyframeAspectRatio,
+      referencePackType,
+      continuityReferenceImage,
+      identityShapeGuards,
+      selectedReferences: refResult.assetBundle.selectedReferences,
+      droppedReferences: refResult.assetBundle.droppedReferences,
+      preflightIssues: preflightResult.issues,
+    });
+  };
+
+  const openKeyframeGenerationAudit = (type: 'start' | 'end') => {
+    if (!activeShot) return;
+    try {
+      setGenerationAudit(buildKeyframeGenerationAuditSnapshot(activeShot, type));
+    } catch (error: any) {
+      showAlert(`关键帧生成审计准备失败: ${error.message || error}`, { type: 'error' });
+    }
   };
   
   const buildShotNegativePrompt = (shot: Shot, visualStyle: string): string => {
@@ -312,16 +731,27 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
   }, [toastMessage]);
 
   useEffect(() => {
-    const hasMissingAssessment = project.shots.some((shot) => !shot.qualityAssessment);
-    if (!hasMissingAssessment) return;
+    const shouldRefreshAssessment = (shot: Shot): boolean => {
+      if (!shot.qualityAssessment) return true;
+      if (
+        shouldAssessShotAsStoryboardGrid(shot) &&
+        shot.qualityAssessment.version >= 2 &&
+        shot.qualityAssessment.version < QUALITY_V2_SCHEMA_VERSION
+      ) {
+        return true;
+      }
+      return shot.qualityAssessment.version < 2 && shot.qualityAssessment.version !== QUALITY_SCHEMA_VERSION;
+    };
+    const hasStaleAssessment = project.shots.some(shouldRefreshAssessment);
+    if (!hasStaleAssessment) return;
 
     updateProject((prevProject: ProjectState) => ({
       ...prevProject,
       shots: prevProject.shots.map((shot) =>
-        shot.qualityAssessment ? shot : applyShotQuality(shot, prevProject.scriptData)
+        shouldRefreshAssessment(shot) ? applyShotQuality(shot, prevProject.scriptData) : shot
       ),
     }));
-  }, [project.id]);
+  }, [project.id, project.shots]);
 
   /**
    * 更新镜头
@@ -334,6 +764,258 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
           ? applyShotQuality(transform(shot), prevProject.scriptData)
           : shot
       )
+    }));
+  };
+
+  const canApproveGeneratedVisualAnchor = (
+    policy?: StageContractPolicyMetadata,
+    nineGrid?: NineGridData
+  ): { ok: boolean; reason?: string; warning?: string } => {
+    if (!policy?.generationAudit) {
+      return {
+        ok: false,
+        reason: '当前图片缺少生成审计记录，不能作为官方视频身份锚点。请重新生成后再验收。',
+      };
+    }
+    if (policy.generationAudit.status === 'blocked') {
+      return {
+        ok: false,
+        reason: '当前图片生成审计为 blocked，不能作为视频身份锚点。',
+      };
+    }
+    if (policy.generationAudit.identityReference !== 'sent') {
+      return {
+        ok: false,
+        reason: '当前图片没有把官方角色参考作为 provider 输入发送，不能作为官方视频身份锚点。',
+      };
+    }
+    return {
+      ok: true,
+      warning: activeShot && getShotHasOfficialCasting(activeShot)
+        ? formatRoleToStoryboardRiskWarning(nineGrid?.roleToStoryboardAcceptance)
+        : undefined,
+    };
+  };
+
+  const handleApproveNineGridIdentityAnchor = () => {
+    if (!activeShot?.nineGrid?.imageUrl) {
+      showAlert('请先生成网格分镜图片，再进行身份锚点验收。', { type: 'warning' });
+      return;
+    }
+
+    const gate = canApproveGeneratedVisualAnchor(activeShot.nineGrid.contractPolicy, activeShot.nineGrid);
+    if (!gate.ok) {
+      showAlert(gate.reason || '当前网格分镜不能作为视频身份锚点。', { type: 'warning' });
+      return;
+    }
+
+    const approvalMessage = gate.warning
+      ? `${gate.warning}\n\n确认当前网格分镜中的角色身份、动作、场景和道具均已人工验收通过，并允许作为视频身份锚点？`
+      : '确认当前网格分镜中的角色身份、动作、场景和道具均已人工验收通过，并允许作为视频身份锚点？';
+
+    showAlert(
+      approvalMessage,
+      {
+        type: 'warning',
+        showCancel: true,
+        confirmText: '确认通过',
+        onConfirm: () => {
+          updateShot(activeShot.id, (s) => {
+            if (!s.nineGrid) return s;
+            const storyboardAnchorId = s.nineGrid.id || `${s.id}:nine-grid`;
+            return {
+              ...s,
+              nineGrid: {
+                ...s.nineGrid,
+                id: storyboardAnchorId,
+                contractPolicy: (() => {
+                  const approvedPolicy = approveStageContractPolicy(s.nineGrid.contractPolicy, {
+                    id: storyboardAnchorId,
+                    role: 'storyboard',
+                  });
+                  if (!gate.warning) return approvedPolicy;
+                  const riskNote = `Manual video identity anchor approval accepted role-to-storyboard risk: ${s.nineGrid.roleToStoryboardAcceptance?.status || 'unknown'}.`;
+                  return {
+                    ...approvedPolicy,
+                    riskNotes: Array.from(new Set([...(approvedPolicy.riskNotes || []), riskNote])),
+                  };
+                })(),
+              },
+            };
+          });
+          showAlert('网格分镜已通过人工验收，可作为视频身份锚点。', { type: 'success' });
+        },
+      }
+    );
+  };
+
+  const handleApproveKeyframeIdentityAnchor = (type: 'start' | 'end') => {
+    if (!activeShot) return;
+    if (type !== 'start') {
+      showAlert('当前视频身份锚点只允许使用首帧。', { type: 'warning' });
+      return;
+    }
+
+    const keyframe = activeShot.keyframes?.find((item) => item.type === type);
+    if (!keyframe?.imageUrl) {
+      showAlert('请先准备首帧图片，再进行身份锚点验收。', { type: 'warning' });
+      return;
+    }
+    if (keyframe.contractPolicy?.generationAudit?.status === 'blocked') {
+      showAlert('当前首帧生成审计为 blocked，不能作为视频身份锚点。', { type: 'warning' });
+      return;
+    }
+
+    showAlert(
+      '确认当前首帧中的角色身份、场景和道具均已人工验收通过，并允许作为视频身份锚点？',
+      {
+        type: 'warning',
+        showCancel: true,
+        confirmText: '确认通过',
+        onConfirm: () => {
+          updateShot(activeShot.id, (s) => ({
+            ...s,
+            keyframes: s.keyframes?.map((item) => item.id === keyframe.id
+              ? {
+                  ...item,
+                  contractPolicy: approveStageContractPolicy(item.contractPolicy, {
+                    id: item.id,
+                    role: 'keyframe',
+                  }),
+                }
+              : item
+            ) || [],
+          }));
+          showAlert('首帧已通过人工验收，可作为视频身份锚点。', { type: 'success' });
+        },
+      }
+    );
+  };
+
+  const getShotReferencePackType = (
+    shot: Shot,
+    refResult?: { hasOfficialCharacterLock?: boolean },
+    repairMode: boolean = false
+  ): 'shot' | 'character-pack-lock' | 'character-pack-repair' => {
+    if (repairMode) return 'character-pack-repair';
+    if (refResult?.hasOfficialCharacterLock) return 'character-pack-lock';
+
+    const hasLockedCharacter = (shot.characters || []).some((charId) => {
+      const character = project.scriptData?.characters?.find((item) => String(item.id) === String(charId));
+      return isCharacterCastingLocked(character);
+    });
+
+    return hasLockedCharacter ? 'character-pack-lock' : 'shot';
+  };
+
+  const toKeyframeSourceAssetRefs = (assetBundle: ShotAssetBundle): StageContractSourceAssetRef[] =>
+    assetBundle.selectedReferences.map((reference) => ({
+      id: reference.sourceAssetId,
+      role: reference.role === 'turnaround' ? 'character' : reference.role,
+      version: reference.sourceAssetVersion,
+      reviewStatus: reference.reviewStatus,
+    }));
+
+  const buildKeyframeContractPolicy = (
+    refResult: ReturnType<typeof getRefImagesForShot>,
+    useAssetLockedKeyframe: boolean
+  ) => {
+    return buildStageContractPolicy({
+      reviewStatus: 'pending-review',
+      sourceAssets: toKeyframeSourceAssetRefs(refResult.assetBundle),
+      fallbackPolicy: useAssetLockedKeyframe ? 'fallback' : 'none',
+    });
+  };
+
+  const buildVideoContractPolicy = (
+    shot: Shot,
+    startKeyframe: Keyframe | undefined,
+    endKeyframe: Keyframe | undefined,
+    isExperimentalOfficialCastingPath: boolean,
+    isNineGridMode: boolean
+  ) => {
+    const sourceAssets: StageContractSourceAssetRef[] = [];
+    const videoAssetBundle = buildShotAssetBundle(shot, project.scriptData, 5);
+    videoAssetBundle.selectedReferences
+      .filter((reference) => reference.role === 'action')
+      .forEach((reference) => {
+        sourceAssets.push({
+          id: reference.sourceAssetId,
+          role: 'action',
+          version: reference.sourceAssetVersion,
+          reviewStatus: reference.reviewStatus,
+        });
+      });
+    if (!isNineGridMode && startKeyframe?.id) {
+      sourceAssets.push({
+        id: startKeyframe.id,
+        role: 'keyframe',
+        reviewStatus: startKeyframe.contractPolicy?.reviewStatus || 'pending-review',
+      });
+    }
+    if (!isNineGridMode && endKeyframe?.id) {
+      sourceAssets.push({
+        id: endKeyframe.id,
+        role: 'keyframe',
+        reviewStatus: endKeyframe.contractPolicy?.reviewStatus || 'pending-review',
+      });
+    }
+    if (isNineGridMode && shot.nineGrid?.id) {
+      sourceAssets.push({
+        id: shot.nineGrid.id,
+        role: 'storyboard',
+        reviewStatus: shot.nineGrid.contractPolicy?.reviewStatus || 'pending-review',
+      });
+    }
+    return buildStageContractPolicy({
+      reviewStatus: isExperimentalOfficialCastingPath ? 'experimental' : 'pending-review',
+      sourceAssets,
+      fallbackPolicy: isExperimentalOfficialCastingPath ? 'experimental' : 'none',
+      riskNotes: isExperimentalOfficialCastingPath
+        ? ['video identity anchor is prompt-only and requires manual review']
+        : [],
+    });
+  };
+
+  const appendAuditRiskNotes = (
+    existingRiskNotes: string[] = [],
+    auditSummary?: ReturnType<typeof buildGenerationAuditSummary>
+  ): string[] => {
+    if (!auditSummary) return existingRiskNotes;
+    return [
+      ...existingRiskNotes,
+      `audit ${auditSummary.auditSnapshotId}: ${auditSummary.target}/${auditSummary.status}, identity=${auditSummary.identityReference}, route=${auditSummary.frameRoute}, renderer=${auditSummary.renderer}`,
+      ...auditSummary.riskNotes,
+    ].filter(Boolean);
+  };
+
+  const appendShotLightweightPromptRecord = (
+    shotId: string,
+    input: {
+      operation: string;
+      modelId: string;
+      resultText: string;
+      userInputs?: string[];
+      projectConfig?: string[];
+      fixedRules?: string[];
+    }
+  ) => {
+    const record = buildLightweightPromptSourceRecord(input);
+    updateShot(shotId, (shot) => ({
+      ...shot,
+      generationMeta: {
+        ...(shot.generationMeta || {}),
+        lightweightPromptRecords: [
+          ...(shot.generationMeta?.lightweightPromptRecords || []),
+          {
+            id: record.id,
+            operation: record.operation,
+            modelId: record.modelId,
+            resultLength: record.resultLength,
+            createdAt: record.createdAt,
+          },
+        ],
+      },
     }));
   };
 
@@ -393,7 +1075,11 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
   /**
    * 生成关键帧
    */
-  const handleGenerateKeyframe = async (shot: Shot, type: 'start' | 'end') => {
+  const handleGenerateKeyframe = async (
+    shot: Shot,
+    type: 'start' | 'end',
+    repairMode: boolean = false
+  ) => {
     const existingKf = shot.keyframes?.find(k => k.type === type);
     const kfId = existingKf?.id || generateId(`kf-${shot.id}-${type}`);
     const startKf = shot.keyframes?.find(k => k.type === 'start');
@@ -406,9 +1092,12 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
       ? `【连贯性约束】结束帧必须与起始帧保持同一角色身份、服装主体、场景锚点与光照逻辑，并在构图和动作结果上体现明确变化。起始帧参考：${extractBasePrompt(startKf.visualPrompt, shot.actionSummary).slice(0, 200)}`
       : '';
 
-    const basePrompt = continuityHint && !rawBasePrompt.includes('【连贯性约束】')
+    let basePrompt = continuityHint && !rawBasePrompt.includes('【连贯性约束】')
       ? `${rawBasePrompt}\n\n${continuityHint}`
       : rawBasePrompt;
+    if (repairMode) {
+      basePrompt = `${basePrompt}\n\n【角色定妆重修】在保留当前镜头构图、景别、机位、动作节奏和场景关系的前提下，严格按角色定妆标准回拉角色。必须优先保持同一角色脸部身份、头身比例、服装主体、材质纹理、渲染风格、主色关系和标志性配件，避免跑脸、换材质、换画风。`;
+    }
     
     const visualStyle = project.visualStyle || project.scriptData?.visualStyle || '3d-animation';
     const negativePrompt = buildShotNegativePrompt(shot, visualStyle);
@@ -452,9 +1141,19 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
     }
 
     const refResult = getRefImagesForShot(shot, project.scriptData);
+    const identityShapeGuards = getIdentityShapeGuardsForShot(shot, project.scriptData);
+    if (refResult.hasOfficialCharacterLock) {
+      const identityBriefs = getShotCharacterIdentityBriefs(shot, project.scriptData);
+      const identityPrompt = formatOfficialKeyframeIdentityLockForPrompt(identityBriefs, identityShapeGuards);
+      prompt = `${identityPrompt}
+
+${prompt}`;
+    }
     const referenceImages = [...refResult.images];
     const continuityReferenceImage =
-      type === 'end' && startKf?.imageUrl && !referenceImages.includes(startKf.imageUrl)
+      repairMode && existingKf?.imageUrl && !referenceImages.includes(existingKf.imageUrl)
+        ? existingKf.imageUrl
+        : type === 'end' && startKf?.imageUrl && !referenceImages.includes(startKf.imageUrl)
         ? startKf.imageUrl
         : undefined;
     const dedupedReferenceCount = new Set(
@@ -482,18 +1181,42 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
     });
 
     if (!preflightResult.canProceed) {
-      showAlert(`关键帧预检未通过：\n${formatLintIssues(preflightResult.issues)}`, { type: 'warning' });
+      const errorIssues = preflightResult.issues.filter((issue) => issue.severity === 'error');
+      showAlert(`关键帧预检未通过：\n${formatLintIssues(errorIssues)}`, { type: 'warning' });
       return;
     }
 
-    const nonErrorIssues = preflightResult.issues.filter((issue) => issue.severity !== 'error');
-    if (nonErrorIssues.length > 0) {
-      setToastMessage(`关键帧预检提醒：\n${formatLintIssues(nonErrorIssues)}`);
+    const warningIssues = preflightResult.issues.filter((issue) => issue.severity === 'warning');
+    if (warningIssues.length > 0) {
+      setToastMessage(`关键帧预检提醒：\n${formatLintIssues(warningIssues)}`);
     }
+
+    const referencePackType = getShotReferencePackType(shot, refResult, repairMode);
+    const preparedKeyframeRequest = prepareKeyframeGenerationRequest({
+      payload: {
+        prompt,
+        negativePrompt,
+        modelId: getActiveImageModel()?.id || 'unknown',
+        aspectRatio: keyframeAspectRatio,
+        frameType: type,
+        repairMode,
+        referencePackType,
+        referenceImages,
+        continuityReferenceImage,
+      },
+      audit: {
+        shotId: shot.id,
+        promptSource: existingKf?.visualPrompt ? 'edited' : 'generated',
+        selectedReferences: refResult.assetBundle.selectedReferences,
+        droppedReferences: refResult.assetBundle.droppedReferences,
+        identityShapeGuards,
+        preflightIssues: preflightResult.issues,
+      },
+    });
 
     const promptVersions = updatePromptWithVersion(
       existingKf?.visualPrompt,
-      prompt,
+      preparedKeyframeRequest.payload.prompt,
       existingKf?.promptVersions,
       'ai-generated',
       `Generate ${type} keyframe`
@@ -502,39 +1225,68 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
     // 立即设置生成状态，显示loading
     updateShot(shot.id, (s) => {
       const generatingKeyframe = {
-        ...createKeyframe(kfId, type, prompt, undefined, 'generating'),
+        ...createKeyframe(kfId, type, preparedKeyframeRequest.payload.prompt, undefined, 'generating'),
         promptVersions,
       };
       return updateKeyframeInShot(s, type, generatingKeyframe);
     });
 
     try {
-      // 使用当前设置的横竖屏比例生成关键帧，传递 hasTurnaround 标记
-      const url = await generateImage(
-        prompt,
-        referenceImages,
-        keyframeAspectRatio,
-        false,
-        refResult.hasTurnaround,
-        negativePrompt,
-        continuityReferenceImage
-          ? { continuityReferenceImage, referencePackType: 'shot' }
-          : { referencePackType: 'shot' }
-      );
+      const useAssetLockedKeyframe = refResult.hasOfficialCharacterLock && !!refResult.images[0];
+      const url = useAssetLockedKeyframe
+        ? await generateAssetLockedKeyframeImage({
+            turnaroundSheetImage: refResult.images[0],
+            frameType: preparedKeyframeRequest.payload.frameType,
+          })
+        : await generateImage(
+            preparedKeyframeRequest.payload.prompt,
+            preparedKeyframeRequest.payload.referenceImages,
+            preparedKeyframeRequest.payload.aspectRatio,
+            false,
+            refResult.hasTurnaround,
+            preparedKeyframeRequest.payload.negativePrompt,
+            preparedKeyframeRequest.payload.continuityReferenceImage
+              ? {
+                  continuityReferenceImage: preparedKeyframeRequest.payload.continuityReferenceImage,
+                  referencePackType: preparedKeyframeRequest.payload.referencePackType,
+                }
+              : { referencePackType: preparedKeyframeRequest.payload.referencePackType }
+          );
 
       updateShot(shot.id, (s) => {
+        const baseContractPolicy = buildKeyframeContractPolicy(refResult, useAssetLockedKeyframe);
+        const keyframeAuditSummary = buildGenerationAuditSummary(preparedKeyframeRequest.audit);
         const completedKeyframe = {
-          ...createKeyframe(kfId, type, prompt, url, 'completed'),
+          ...createKeyframe(kfId, type, preparedKeyframeRequest.payload.prompt, url, 'completed'),
           promptVersions,
+          contractPolicy: {
+            ...baseContractPolicy,
+            artifact: {
+              ...(baseContractPolicy.artifact || {}),
+              auditSnapshotId: preparedKeyframeRequest.audit.id,
+              requestFingerprint: preparedKeyframeRequest.audit.id,
+            },
+            generationAudit: keyframeAuditSummary,
+            riskNotes: appendAuditRiskNotes(baseContractPolicy.riskNotes, keyframeAuditSummary),
+          },
         };
         return updateKeyframeInShot(s, type, completedKeyframe);
       });
+      if (repairMode) {
+        showAlert(`已生成定妆重修${type === 'start' ? '起始帧' : '结束帧'}，结果需人工复核。`, { type: 'success' });
+      }
     } catch (e: any) {
       console.error(e);
       updateShot(shot.id, (s) => {
         const failedKeyframe = {
-          ...createKeyframe(kfId, type, prompt, undefined, 'failed'),
+          ...createKeyframe(kfId, type, preparedKeyframeRequest.payload.prompt, undefined, 'failed'),
           promptVersions,
+          contractPolicy: {
+            ...buildKeyframeContractPolicy(refResult, false),
+            reviewStatus: 'rejected' as const,
+            blockedReason: formatUserFriendlyError(e, '图片生成失败，请稍后重试。'),
+            generationAudit: buildGenerationAuditSummary(preparedKeyframeRequest.audit),
+          },
         };
         return updateKeyframeInShot(s, type, failedKeyframe);
       });
@@ -542,6 +1294,27 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
       if (onApiKeyError && onApiKeyError(e)) return;
       showAlert(`生成失败: ${formatUserFriendlyError(e, '图片生成失败，请稍后重试。')}`, { type: 'error' });
     }
+  };
+
+  const handleRepairKeyframeWithCasting = async (type: 'start' | 'end') => {
+    if (!activeShot) return;
+
+    const hasOfficialLock = (activeShot.characters || []).some((charId) => {
+      const character = project.scriptData?.characters?.find((item) => String(item.id) === String(charId));
+      return isCharacterCastingLocked(character);
+    });
+    if (!hasOfficialLock) {
+      showAlert('当前镜头没有已锁定角色定妆的角色，无法执行定妆重修。', { type: 'warning' });
+      return;
+    }
+
+    const targetFrame = activeShot.keyframes?.find((keyframe) => keyframe.type === type);
+    if (!targetFrame?.imageUrl) {
+      showAlert('请先生成关键帧，再执行定妆重修。', { type: 'warning' });
+      return;
+    }
+
+    await handleGenerateKeyframe(activeShot, type, true);
   };
 
   /**
@@ -589,44 +1362,87 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
   * @param duration - 视频时长（仅异步模型有效）
    * @param modelId - 视频模型 ID
    */
-  const handleGenerateVideo = async (shot: Shot, aspectRatio: AspectRatio = '16:9', duration: VideoDuration = 8, modelId?: string) => {
+  const handleGenerateVideo = async (
+    shot: Shot,
+    aspectRatio: AspectRatio = '16:9',
+    duration: VideoDuration = 8,
+    modelId?: string
+  ) => {
     const sKf = shot.keyframes?.find(k => k.type === 'start');
     const eKf = shot.keyframes?.find(k => k.type === 'end');
     
     // 使用传入的 modelId 或默认模型
-    const selectedModelInput: string = modelId || shot.videoModel || DEFAULTS.videoModel;
+    const selectedModelInput: string = modelId || shot.videoModel || resolvedDefaultVideoModelId;
     const selectedModelRouting = resolveVideoModelRouting(selectedModelInput);
-    const selectedModel = selectedModelRouting.normalizedModelId;
-    // 规范化模型名称：旧模型名 -> 现行可用模型
+    const selectedModel = selectedModelInput;
+    const videoInputMode = shot.videoInputMode || getRecommendedVideoInputMode(selectedModel);
+    const isNineGridMode = videoInputMode === 'storyboard-grid' && hasApprovedStoryboardGridAnchor(shot, videoInputMode);
 
-    // 必须有起始帧
-    if (!sKf?.imageUrl) {
+    if (videoInputMode === 'storyboard-grid' && !isNineGridMode) {
+      const roleAcceptanceStatus = shot.nineGrid?.roleToStoryboardAcceptance?.status;
+      const reason = !shot.nineGrid?.imageUrl
+        ? '请先生成九宫分镜图片。'
+        : shot.nineGrid.contractPolicy?.reviewStatus !== 'approved'
+          ? '请先人工验收九宫身份锚点。'
+          : roleAcceptanceStatus === 'rejected'
+            ? '角色一致性未通过，不能进入视频身份锚点。'
+            : '九宫分镜尚未满足视频身份锚点条件。';
+      return showAlert(reason, { type: 'warning' });
+    }
+
+    // 普通关键帧模式必须有起始帧
+    if (!isNineGridMode && !sKf?.imageUrl) {
       return showAlert("请先生成起始帧！", { type: 'warning' });
     }
-    
+
     const projectLanguage = project.language || project.scriptData?.language || '中文';
     const visualStyle = project.visualStyle || project.scriptData?.visualStyle || 'live-action';
     
-    const videoInputMode = shot.videoInputMode || getRecommendedVideoInputMode(selectedModel);
-    // 检测是否为网格分镜模式：必须显式选择网格模式 + 首帧使用整张网格图
-    const isNineGridMode = (
-      videoInputMode === 'storyboard-grid' &&
-      shot.nineGrid?.status === 'completed' &&
-      shot.nineGrid?.imageUrl &&
-      sKf?.imageUrl === shot.nineGrid.imageUrl
-    );
-    
-    const routedFrames = routeVideoFrameInputs(
+    const rawRoutedFrames = routeVideoFrameInputs(
       selectedModel,
       sKf?.imageUrl,
       eKf?.imageUrl,
       videoInputMode
     );
+    const routedFrames = isNineGridMode
+      ? {
+          ...rawRoutedFrames,
+          startImage: undefined,
+          endImage: undefined,
+          ignoredEndFrame: !!eKf?.imageUrl,
+        }
+      : rawRoutedFrames;
+    let videoReferences: VideoReferenceInput[];
+    try {
+      videoReferences = isNineGridMode
+        ? await resolveStoryboardGridVideoReferences(shot.nineGrid)
+        : resolveVideoReferenceInputs(shot, routedFrames, false);
+    } catch (error: any) {
+      return showAlert(`九宫分镜裁切失败: ${error.message || error}`, { type: 'error' });
+    }
+    if (
+      isNineGridMode &&
+      isSeedanceOfficialRoleVideoModel(selectedModel) &&
+      videoReferences.some((reference) => reference.role === 'reference_image')
+    ) {
+      try {
+        const optimization = await optimizeSeedanceOfficialVideoReferencesForSubmit(videoReferences);
+        videoReferences = optimization.references;
+        if (optimization.report.optimizedCount > 0) {
+          setToastMessage(
+            `九宫参考已压缩：${optimization.report.totalOriginalPayloadChars} -> ` +
+            `${optimization.report.totalPayloadChars} chars`
+          );
+        }
+      } catch (error: any) {
+        return showAlert(error?.message || '九宫参考图片过大，请压缩后重试。', { type: 'warning' });
+      }
+    }
     const routedEndKeyframeId = routedFrames.endImage ? (eKf?.id || '') : '';
 
     if (routedFrames.ignoredEndFrame) {
       if (videoInputMode === 'storyboard-grid' && !!eKf?.imageUrl) {
-        setToastMessage('网格分镜模式已启用：视频生成将只使用首帧，尾帧输入已自动忽略。');
+        setToastMessage('网格分镜模式已启用：视频生成将使用 9 张分镜参考图，首尾帧输入已自动忽略。');
       } else {
         const modelName = selectedModelRouting.family === 'sora'
           ? 'Sora'
@@ -654,6 +1470,8 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
         promptTemplates
       );
     }
+    const identityAnchorStatus = resolveVideoIdentityAnchorStatus(shot, Boolean(isNineGridMode));
+    videoPrompt = buildVideoOfficialCastingPrompt(videoPrompt, shot, identityAnchorStatus);
     if (isNineGridMode) {
       const panelCountForGuard = shot.nineGrid?.layout?.panelCount || shot.nineGrid?.panels?.length || 9;
       videoPrompt = ensureNineGridVideoPromptGuardrails(videoPrompt, panelCountForGuard, projectLanguage, promptTemplates);
@@ -679,8 +1497,10 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
     const selectedModelConfig = (getModelById(selectedModelInput) || getModelById(selectedModel)) as any;
     const preflightResult = runVideoPreflight({
       prompt: videoPrompt,
+      inputMode: isNineGridMode ? 'storyboard-grid' : 'keyframes',
       hasStartFrame: !!routedFrames.startImage,
       hasEndFrame: !!routedFrames.endImage,
+      referenceImageCount: videoReferences.length,
       modelId: selectedModel,
       supportsEndFrame: selectedModelRouting.supportsEndFrame,
       aspectRatio,
@@ -690,35 +1510,62 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
     });
 
     if (!preflightResult.canProceed) {
-      showAlert(`视频预检未通过：\n${formatLintIssues(preflightResult.issues)}`, { type: 'warning' });
+      const errorIssues = preflightResult.issues.filter((issue) => issue.severity === 'error');
+      showAlert(`视频预检未通过：\n${formatLintIssues(errorIssues)}`, { type: 'warning' });
       return;
     }
 
-    const nonErrorIssues = preflightResult.issues.filter((issue) => issue.severity !== 'error');
-    if (nonErrorIssues.length > 0) {
-      setToastMessage(`视频预检提醒：\n${formatLintIssues(nonErrorIssues)}`);
+    const warningIssues = preflightResult.issues.filter((issue) => issue.severity === 'warning');
+    if (warningIssues.length > 0) {
+      setToastMessage(`视频预检提醒：\n${formatLintIssues(warningIssues)}`);
     }
+
+    const identityShapeGuards = getIdentityShapeGuardsForShot(shot, project.scriptData);
+    const videoAssetBundle = buildShotAssetBundle(shot, project.scriptData, 5);
+    const preparedVideoRequest = prepareVideoGenerationRequest({
+      payload: {
+        prompt: videoPrompt,
+        startImage: routedFrames.startImage,
+        endImage: routedFrames.endImage,
+        references: videoReferences,
+        modelId: selectedModel,
+        aspectRatio,
+        duration,
+      },
+      audit: {
+        shotId: shot.id,
+        promptSource: shot.interval?.videoPrompt ? 'edited' : 'generated',
+        providerId: selectedModelConfig?.providerId,
+        modelRouting: selectedModelRouting,
+        routedFrames,
+        sentFrameReferences: resolveSentVideoFrameReferences(shot, Boolean(isNineGridMode)),
+        candidateReferences: videoAssetBundle.selectedReferences,
+        preflightIssues: preflightResult.issues,
+        officialPackConstraintInPrompt: getShotHasOfficialCasting(shot),
+        identityShapeGuards,
+      },
+    });
     
     const intervalId = shot.interval?.id || generateId(`int-${shot.id}`);
     const intervalPromptVersions = updatePromptWithVersion(
       shot.interval?.videoPrompt,
-      videoPrompt,
+      preparedVideoRequest.payload.prompt,
       shot.interval?.promptVersions,
       'ai-generated',
-      `Generate video (${selectedModel})`
+      `Generate video (${preparedVideoRequest.payload.modelId})`
     );
     
     // 更新 shot 的 videoModel
     updateShot(shot.id, (s) => ({
       ...s,
-      videoModel: selectedModel as any,
-      interval: s.interval ? { ...s.interval, status: 'generating', videoPrompt, promptVersions: intervalPromptVersions } : {
+      videoModel: preparedVideoRequest.payload.modelId as any,
+      interval: s.interval ? { ...s.interval, status: 'generating', videoPrompt: preparedVideoRequest.payload.prompt, promptVersions: intervalPromptVersions } : {
         id: intervalId,
         startKeyframeId: sKf?.id || '',
         endKeyframeId: routedEndKeyframeId,
-        duration: duration,
+        duration: preparedVideoRequest.payload.duration,
         motionStrength: 5,
-        videoPrompt,
+        videoPrompt: preparedVideoRequest.payload.prompt,
         promptVersions: intervalPromptVersions,
         status: 'generating'
       }
@@ -726,38 +1573,103 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
     
     try {
       const videoUrl = await generateVideo(
-        videoPrompt, 
-        routedFrames.startImage,
-        routedFrames.endImage,
-        selectedModel,
-        aspectRatio,
-        duration
+        preparedVideoRequest.payload.prompt,
+        {
+          model: preparedVideoRequest.payload.modelId,
+          aspectRatio: preparedVideoRequest.payload.aspectRatio,
+          duration: preparedVideoRequest.payload.duration,
+          references: preparedVideoRequest.payload.references,
+          returnLastFrame: !!preparedVideoRequest.payload.references?.some((reference) => reference.role === 'last_frame'),
+        }
       );
       const persistedVideoUrl = await persistVideoReference(videoUrl, {
         projectId: project.projectId || project.id,
         episodeId: project.id,
         shotId: shot.id,
       });
+      const videoContractPolicy = buildVideoContractPolicy(
+        shot,
+        sKf,
+        eKf,
+        identityAnchorStatus === 'prompt-only',
+        Boolean(isNineGridMode)
+      );
+      const videoContractPolicyWithAudit = {
+        ...videoContractPolicy,
+        artifact: {
+          ...(videoContractPolicy.artifact || {}),
+          auditSnapshotId: preparedVideoRequest.audit.id,
+          requestFingerprint: preparedVideoRequest.audit.id,
+        },
+        generationAudit: buildGenerationAuditSummary(preparedVideoRequest.audit),
+      };
+      videoContractPolicyWithAudit.riskNotes = [
+        ...appendAuditRiskNotes(
+          videoContractPolicy.riskNotes,
+          videoContractPolicyWithAudit.generationAudit
+        ),
+        ...preparedVideoRequest.audit.riskNotes,
+      ];
 
       updateShot(shot.id, (s) => ({
         ...s,
-        interval: s.interval ? { ...s.interval, videoUrl: persistedVideoUrl, status: 'completed', promptVersions: intervalPromptVersions } : {
+        interval: s.interval ? {
+          ...s.interval,
+          videoUrl: persistedVideoUrl,
+          status: 'completed',
+          promptVersions: intervalPromptVersions,
+          contractPolicy: videoContractPolicyWithAudit,
+        } : {
           id: intervalId,
           startKeyframeId: sKf?.id || '',
           endKeyframeId: routedEndKeyframeId,
-          duration: duration,
+          duration: preparedVideoRequest.payload.duration,
           motionStrength: 5,
-          videoPrompt,
+          videoPrompt: preparedVideoRequest.payload.prompt,
           promptVersions: intervalPromptVersions,
           videoUrl: persistedVideoUrl,
-          status: 'completed'
+          status: 'completed',
+          contractPolicy: videoContractPolicyWithAudit,
         }
       }));
     } catch (e: any) {
       console.error(e);
+      const friendlyVideoError = formatUserFriendlyError(e, '请稍后重试。');
+      const providerErrorSummary = summarizeProviderError(e?.message || String(e || ''));
+      const failedGenerationAudit = buildGenerationAuditSummary(preparedVideoRequest.audit);
+      const baseFailedVideoContractPolicy = buildVideoContractPolicy(
+        shot,
+        sKf,
+        eKf,
+        identityAnchorStatus === 'prompt-only',
+        Boolean(isNineGridMode)
+      );
+      const failedVideoContractPolicy = {
+        ...baseFailedVideoContractPolicy,
+        reviewStatus: 'rejected' as const,
+        blockedReason: friendlyVideoError,
+        artifact: {
+          ...(baseFailedVideoContractPolicy.artifact || {}),
+          auditSnapshotId: preparedVideoRequest.audit.id,
+          requestFingerprint: preparedVideoRequest.audit.id,
+        },
+        generationAudit: failedGenerationAudit,
+        riskNotes: [
+          ...appendAuditRiskNotes(
+            baseFailedVideoContractPolicy.riskNotes,
+            failedGenerationAudit
+          ),
+          ...(providerErrorSummary ? [`失败原因：${providerErrorSummary}`] : []),
+        ],
+      };
       updateShot(shot.id, (s) => ({
         ...s,
-        interval: s.interval ? { ...s.interval, status: 'failed', promptVersions: intervalPromptVersions } : {
+        interval: s.interval ? {
+          ...s.interval,
+          status: 'failed',
+          promptVersions: intervalPromptVersions,
+          contractPolicy: failedVideoContractPolicy,
+        } : {
           id: intervalId,
           startKeyframeId: sKf?.id || '',
           endKeyframeId: routedEndKeyframeId,
@@ -765,12 +1677,13 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
           motionStrength: 5,
           videoPrompt,
           promptVersions: intervalPromptVersions,
-          status: 'failed'
+          status: 'failed',
+          contractPolicy: failedVideoContractPolicy,
         }
       }));
       
       if (onApiKeyError && onApiKeyError(e)) return;
-      showAlert(`视频生成失败: ${formatUserFriendlyError(e, '请稍后重试。')}`, { type: 'error' });
+      showAlert(`视频生成失败: ${friendlyVideoError}`, { type: 'error' });
     }
   };
 
@@ -808,6 +1721,16 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
         model: selectedModelId,
         language: project.language || project.scriptData?.language || '中文',
       });
+      const audioAuditSummary = buildAudioAuditSummary({
+        shotId: shot.id,
+        text: cleanText,
+        mode,
+        language: project.language || project.scriptData?.language || '中文',
+        modelId: selectedModelId,
+        voice: result.usedVoice,
+        outputFormat: result.usedFormat,
+        audioDataUrl: result.audioDataUrl,
+      });
 
       updateShot(shot.id, (s) => ({
         ...s,
@@ -821,6 +1744,7 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
           audioUrl: result.audioDataUrl,
           status: 'completed',
           generatedAt: Date.now(),
+          auditSummary: audioAuditSummary,
         },
       }));
 
@@ -922,34 +1846,36 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
   };
 
   const executeBatchGenerate = async (shotsToProcess: any[], isRegenerate: boolean) => {
-    setBatchProgress({ 
-      current: 0, 
-      total: shotsToProcess.length, 
-      message: isRegenerate ? "正在重新生成所有首帧..." : "正在批量生成缺失的首帧..." 
+    if (shotsToProcess.length === 0) return;
+    setBatchProgress({
+      current: 0,
+      total: shotsToProcess.length,
+      message: isRegenerate ? "正在重新生成所有首帧..." : "正在批量生成缺失的首帧..."
     });
 
-    for (let i = 0; i < shotsToProcess.length; i++) {
-      if (i > 0) await delay(DEFAULTS.batchGenerateDelay);
-      
-      const shot = shotsToProcess[i];
-      setBatchProgress({ 
-        current: i + 1, 
-        total: shotsToProcess.length, 
-        message: `正在生成镜头 ${i+1}/${shotsToProcess.length}...` 
-      });
-      
-      try {
-        await handleGenerateKeyframe(shot, 'start');
-      } catch (e: any) {
-        console.error(`Failed to generate for shot ${shot.id}`, e);
-        if (onApiKeyError && onApiKeyError(e)) {
-          setBatchProgress(null);
-          return;
+    try {
+      for (let i = 0; i < shotsToProcess.length; i++) {
+        if (i > 0) await delay(DEFAULTS.batchGenerateDelay);
+
+        const shot = shotsToProcess[i];
+        setBatchProgress({
+          current: i + 1,
+          total: shotsToProcess.length,
+          message: `正在生成镜头 ${i+1}/${shotsToProcess.length}...`
+        });
+
+        try {
+          await handleGenerateKeyframe(shot, 'start');
+        } catch (e: any) {
+          console.error(`Failed to generate for shot ${shot.id}`, e);
+          if (onApiKeyError && onApiKeyError(e)) {
+            return;
+          }
         }
       }
+    } finally {
+      setBatchProgress(null);
     }
-
-    setBatchProgress(null);
   };
 
   /**
@@ -1006,7 +1932,7 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
             endKeyframeId: s.keyframes?.find((kf) => kf.type === 'end')?.id || '',
             duration:
               Number(s.interval?.duration) ||
-              getModelDefaultDuration(s.videoModel || DEFAULTS.videoModel),
+              getModelDefaultDuration(s.videoModel || resolvedDefaultVideoModelId),
             motionStrength: s.interval?.motionStrength ?? 5,
             videoPrompt: editModal.value,
             promptVersions: updatePromptWithVersion(
@@ -1046,7 +1972,7 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
       const startPrompt = startKf?.visualPrompt || activeShot.actionSummary || '未定义的起始场景';
       const endPrompt = endKf?.visualPrompt || activeShot.actionSummary || '未定义的结束场景';
       const cameraMovement = activeShot.cameraMovement || '平移';
-      const modelDuration = getModelDefaultDuration(activeShot.videoModel || DEFAULTS.videoModel);
+      const modelDuration = getModelDefaultDuration(activeShot.videoModel || resolvedDefaultVideoModelId);
       const planningDuration = Number(project.scriptData?.planningShotDuration) || modelDuration;
       const targetDurationSeconds = Math.max(1, Number(activeShot.interval?.duration) || planningDuration);
       
@@ -1064,6 +1990,14 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
         targetDurationSeconds,
         promptTemplates
       );
+      appendShotLightweightPromptRecord(activeShot.id, {
+        operation: 'ai-action-suggestion',
+        modelId: project.shotGenerationModel || project.scriptData?.shotGenerationModel || 'gpt-5.2',
+        resultText: suggestion,
+        userInputs: [startPrompt, endPrompt, cameraMovement, aiInstruction || ''],
+        projectConfig: [`targetDurationSeconds: ${targetDurationSeconds}`],
+        fixedRules: ['generate motion/action suggestion from keyframe prompts'],
+      });
       
       // 更新编辑框的内容
       if (editModal && editModal.type === 'action') {
@@ -1120,6 +2054,14 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
         undefined,
         promptTemplates
       );
+      appendShotLightweightPromptRecord(activeShot.id, {
+        operation: 'keyframe-prompt-optimization',
+        modelId: project.shotGenerationModel || project.scriptData?.shotGenerationModel || 'gpt-5.2',
+        resultText: optimizedPrompt,
+        userInputs: [actionSummary, cameraMovement, characterNames.join(', ')],
+        projectConfig: [`visualStyle: ${visualStyle}`, `frameType: ${type}`],
+        fixedRules: ['optimize single keyframe prompt'],
+      });
       
       // 更新关键帧的visualPrompt
       const existingKf = activeShot.keyframes?.find(k => k.type === type);
@@ -1184,6 +2126,14 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
         undefined,
         promptTemplates
       );
+      appendShotLightweightPromptRecord(activeShot.id, {
+        operation: 'keyframe-both-prompt-optimization',
+        modelId: project.shotGenerationModel || project.scriptData?.shotGenerationModel || 'gpt-5.2',
+        resultText: `${result.startPrompt}\n\n${result.endPrompt}`,
+        userInputs: [actionSummary, cameraMovement, characterNames.join(', ')],
+        projectConfig: [`visualStyle: ${visualStyle}`],
+        fixedRules: ['optimize start and end keyframe prompts together'],
+      });
       
       // 同时更新起始帧和结束帧
       const startKf = activeShot.keyframes?.find(k => k.type === 'start');
@@ -1245,13 +2195,15 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
       return;
     }
     
-    // 2. 获取角色名称
-    const characterNames: string[] = [];
-    if (shot.characters && project.scriptData?.characters) {
-      shot.characters.forEach(charId => {
-        const char = project.scriptData?.characters.find(c => String(c.id) === String(charId));
-        if (char) characterNames.push(char.name);
-      });
+    // 2. 获取角色身份摘要
+    const characterIdentityBriefs = getShotCharacterIdentityBriefs(shot, project.scriptData);
+    const lowReadinessCharacterNames = getLowReadinessCharacterNamesForShot(shot, project.scriptData);
+    const characterNames = characterIdentityBriefs.map((brief) => brief.name);
+    if (lowReadinessCharacterNames.length > 0) {
+      showAlert(
+        `角色「${lowReadinessCharacterNames.join('、')}」当前仅有基础参考图，未补角色提示词或角色定妆。继续生成网络分镜时，角色外观在多镜头中可能发生漂移。`,
+        { type: 'warning' }
+      );
     }
     
     const visualStyle = project.visualStyle || project.scriptData?.visualStyle || 'live-action';
@@ -1314,13 +2266,14 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
       return;
     }
     
-    // 2. 获取角色名称
-    const characterNames: string[] = [];
-    if (shot.characters && project.scriptData?.characters) {
-      shot.characters.forEach(charId => {
-        const char = project.scriptData?.characters.find(c => String(c.id) === String(charId));
-        if (char) characterNames.push(char.name);
-      });
+    // 2. 获取角色身份摘要
+    const characterIdentityBriefs = getShotCharacterIdentityBriefs(shot, project.scriptData);
+    const lowReadinessCharacterNames = getLowReadinessCharacterNamesForShot(shot, project.scriptData);
+    if (lowReadinessCharacterNames.length > 0) {
+      showAlert(
+        `角色「${lowReadinessCharacterNames.join('、')}」当前仅有基础参考图，未补角色提示词或角色定妆。继续生成网络分镜时，角色外观在多镜头中可能发生漂移。`,
+        { type: 'warning' }
+      );
     }
     
     const visualStyle = project.visualStyle || project.scriptData?.visualStyle || 'live-action';
@@ -1331,6 +2284,7 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
     updateShot(shot.id, (s) => ({
       ...s,
       nineGrid: {
+        id: s.nineGrid?.id || generateId(`ng-${shot.id}`),
         panels: [],
         layout: {
           panelCount: layout.panelCount,
@@ -1351,23 +2305,41 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
           time: scene.time,
           atmosphere: scene.atmosphere
         },
-        characterNames,
+        characterIdentityBriefs,
         visualStyle,
         shotGenerationModel,
         layout.panelCount,
         promptTemplates
       );
+      const guardedStoryboard = guardStoryboardPanelsForOfficialRoles({
+        shot,
+        scriptData: project.scriptData,
+        panels,
+      });
+      if (guardedStoryboard.acceptance.scriptRewriteWarnings.length > 0) {
+        setToastMessage(`角色形象守卫已改写分镜动作：${guardedStoryboard.acceptance.scriptRewriteWarnings.join('；')}`);
+      }
+      appendShotLightweightPromptRecord(shot.id, {
+        operation: 'nine-grid-panel-generation',
+        modelId: shotGenerationModel,
+        resultText: guardedStoryboard.panels.map((panel) => panel.description).join('\n'),
+        userInputs: [shot.actionSummary, shot.cameraMovement],
+        projectConfig: [`visualStyle: ${visualStyle}`, `panelCount: ${layout.panelCount}`],
+        fixedRules: ['generate storyboard grid panel descriptions'],
+      });
       
       // 5. 更新状态为 panels_ready，等待用户确认
       updateShot(shot.id, (s) => ({
         ...s,
         nineGrid: {
-          panels,
+          id: s.nineGrid?.id || generateId(`ng-${shot.id}`),
+          panels: guardedStoryboard.panels,
           layout: {
             panelCount: layout.panelCount,
             rows: layout.rows,
             cols: layout.cols,
           },
+          roleToStoryboardAcceptance: guardedStoryboard.acceptance,
           status: 'panels_ready' as const
         }
       }));
@@ -1401,12 +2373,50 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
   const getShotById = (shotId: string): Shot | undefined =>
     project.shots.find(s => s.id === shotId);
 
-  const handleConfirmNineGridPanels = async (shotId: string, confirmedPanels: NineGridPanel[]) => {
+  const handleConfirmNineGridPanels = async (
+    shotId: string,
+    confirmedPanels: NineGridPanel[],
+    options?: { repairMode?: boolean }
+  ) => {
     const shot = getShotById(shotId);
     if (!shot) return;
+    const guardedStoryboard = guardStoryboardPanelsForOfficialRoles({
+      shot,
+      scriptData: project.scriptData,
+      panels: confirmedPanels,
+    });
+    if (guardedStoryboard.acceptance.scriptRewriteWarnings.length > 0) {
+      setToastMessage(`角色形象守卫已改写分镜动作：${guardedStoryboard.acceptance.scriptRewriteWarnings.join('；')}`);
+    }
+    if (guardedStoryboard.acceptance.status === 'rejected') {
+      updateShot(shotId, (s) => ({
+        ...s,
+        nineGrid: {
+          id: s.nineGrid?.id || generateId(`ng-${shotId}`),
+          panels: guardedStoryboard.panels,
+          layout: s.nineGrid?.layout,
+          status: 'panels_ready' as const,
+          roleToStoryboardAcceptance: guardedStoryboard.acceptance,
+        }
+      }));
+      const failedPanels = guardedStoryboard.acceptance.panelFindings
+        .filter((finding) => finding.status !== 'approved')
+        .map((finding) => `${finding.panelIndex}: ${finding.reasons.join('/') || finding.status}`)
+        .join('；');
+      showAlert(`角色一致性未通过，不能生成正式九宫图。请先修改分镜描述。${failedPanels ? `问题格：${failedPanels}` : ''}`, { type: 'warning' });
+      return;
+    }
+    if (guardedStoryboard.acceptance.status === 'needs-review') {
+      const reviewPanels = guardedStoryboard.acceptance.panelFindings
+        .filter((finding) => finding.status === 'needs-review')
+        .map((finding) => `${finding.panelIndex}: ${finding.reasons.join('/') || finding.status}`)
+        .join('；');
+      setToastMessage(`角色可见性待复核，已继续生成正式九宫图。${reviewPanels ? `问题格：${reviewPanels}` : ''}`);
+    }
+    const acceptedPanels = guardedStoryboard.panels;
     const layout = resolveStoryboardGridLayout(
       shot.nineGrid?.layout?.panelCount,
-      confirmedPanels.length
+      acceptedPanels.length
     );
 
     const visualStyle = project.visualStyle || project.scriptData?.visualStyle || 'live-action';
@@ -1415,12 +2425,14 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
     updateShot(shotId, (s) => ({
       ...s,
       nineGrid: {
-        panels: confirmedPanels,
+        id: s.nineGrid?.id || generateId(`ng-${shotId}`),
+        panels: acceptedPanels,
         layout: {
           panelCount: layout.panelCount,
           rows: layout.rows,
           cols: layout.cols,
         },
+        roleToStoryboardAcceptance: guardedStoryboard.acceptance,
         status: 'generating_image' as const
       }
     }));
@@ -1439,23 +2451,88 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
       }
 
       // 3. 生成九宫格图片
-      const imageUrl = await generateNineGridImage(
-        confirmedPanels,
+      const repairMode = !!options?.repairMode;
+      const characterIdentityBriefs = getShotCharacterIdentityBriefs(shot, project.scriptData);
+      const characterIdentityPromptPrefix = formatCharacterIdentityBriefsForPrompt(characterIdentityBriefs);
+      const identityShapeGuards = getStoryboardIdentityShapeGuardsForShot(shot, project.scriptData);
+      const identityShapeGuardPrompt = formatIdentityShapeGuardsForPrompt(identityShapeGuards);
+      const referencePackType = getShotReferencePackType(shot, refResult, repairMode);
+      const promptPrefix = [characterIdentityPromptPrefix, identityShapeGuardPrompt, repairMode
+        ? 'OFFICIAL CASTING REPAIR: Keep the current storyboard layout, panel semantics, and shot progression, but strongly repair all character identity drift back to the canonical official character look.'
+        : undefined].filter(Boolean).join('\n\n');
+      const storyboardImageRequest = buildNineGridImageRequest(
+        acceptedPanels,
         refResult.images,
         visualStyle,
         keyframeAspectRatio,
         {
           hasTurnaround: refResult.hasTurnaround,
           panelCount: layout.panelCount,
+          promptPrefix,
+          referencePackType,
           promptTemplates,
         }
       );
+      const preparedStoryboardImageRequest = prepareStoryboardImageGenerationRequest({
+        payload: {
+          prompt: storyboardImageRequest.prompt,
+          negativePrompt: storyboardImageRequest.negativePrompt,
+          renderer: 'model',
+          referencePackType,
+          panels: acceptedPanels,
+          referenceImages: storyboardImageRequest.referenceImages,
+          visualStyle,
+          aspectRatio: storyboardImageRequest.aspectRatio,
+          options: {
+            hasTurnaround: refResult.hasTurnaround,
+            panelCount: layout.panelCount,
+            promptPrefix,
+            referencePackType,
+            promptTemplates,
+          },
+        },
+        audit: {
+          shotId: shot.id,
+          modelId: getActiveImageModel()?.id || 'unknown',
+          identityShapeGuards,
+          selectedReferences: refResult.assetBundle.selectedReferences,
+          droppedReferences: refResult.assetBundle.droppedReferences,
+        },
+      });
+      const imageUrl = await generateNineGridImage(
+        preparedStoryboardImageRequest.payload.panels,
+        preparedStoryboardImageRequest.payload.referenceImages,
+        preparedStoryboardImageRequest.payload.visualStyle,
+        preparedStoryboardImageRequest.payload.aspectRatio,
+        preparedStoryboardImageRequest.payload.options
+      );
+      const storyboardAuditSummary = buildGenerationAuditSummary(preparedStoryboardImageRequest.audit);
+      const storyboardContractPolicy = buildStageContractPolicy({
+        reviewStatus: 'pending-review',
+        sourceAssets: refResult.assetBundle.selectedReferences.map((reference) => ({
+          id: reference.sourceAssetId,
+          role: reference.role === 'turnaround' ? 'character' : reference.role,
+          version: reference.sourceAssetVersion,
+          reviewStatus: reference.reviewStatus,
+        })),
+        fallbackPolicy: 'none',
+        artifact: {
+          auditSnapshotId: preparedStoryboardImageRequest.audit.id,
+          requestFingerprint: preparedStoryboardImageRequest.audit.id,
+        },
+        generationAudit: buildGenerationAuditSummary(preparedStoryboardImageRequest.audit),
+        riskNotes: appendAuditRiskNotes(
+          preparedStoryboardImageRequest.audit.riskNotes,
+          storyboardAuditSummary
+        ),
+      });
 
       // 4. 更新状态为完成
       updateShot(shotId, (s) => ({
         ...s,
         nineGrid: {
-          panels: confirmedPanels,
+          id: s.nineGrid?.id || generateId(`ng-${shotId}`),
+          panels: acceptedPanels,
           layout: {
             panelCount: layout.panelCount,
             rows: layout.rows,
@@ -1463,18 +2540,24 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
           },
           imageUrl,
           prompt: `${layout.label} Storyboard - ${shot.actionSummary}`,
+          contractPolicy: storyboardContractPolicy,
+          roleToStoryboardAcceptance: guardedStoryboard.acceptance,
           status: 'completed' as const
         }
       }));
 
-      showAlert(`${layout.label}分镜图片生成完成！`, { type: 'success' });
+      showAlert(
+        repairMode ? `已生成定妆重修${layout.label}分镜图片，结果需人工复核。` : `${layout.label}分镜图片生成完成！`,
+        { type: 'success' }
+      );
 
     } catch (e: any) {
       console.error('网格分镜图片生成失败:', e);
       updateShot(shotId, (s) => ({
         ...s,
         nineGrid: {
-          panels: confirmedPanels,
+          id: s.nineGrid?.id || generateId(`ng-${shotId}`),
+          panels: acceptedPanels,
           layout: {
             panelCount: layout.panelCount,
             rows: layout.rows,
@@ -1498,6 +2581,21 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
     
     // 直接使用已有的面板描述重新生成图片
     await handleConfirmNineGridPanels(activeShot.id, activeShot.nineGrid.panels);
+  };
+
+  const handleRepairNineGridImage = async () => {
+    if (!activeShot || !activeShot.nineGrid?.panels || activeShot.nineGrid.panels.length === 0) return;
+
+    const hasOfficialLock = (activeShot.characters || []).some((charId) => {
+      const character = project.scriptData?.characters?.find((item) => String(item.id) === String(charId));
+      return isCharacterCastingLocked(character);
+    });
+    if (!hasOfficialLock) {
+      showAlert('当前镜头没有已锁定角色定妆的角色，无法执行定妆重修。', { type: 'warning' });
+      return;
+    }
+
+    await handleConfirmNineGridPanels(activeShot.id, activeShot.nineGrid.panels, { repairMode: true });
   };
 
   /**
@@ -1553,6 +2651,14 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
             })),
           },
         };
+      });
+      appendShotLightweightPromptRecord(activeShot.id, {
+        operation: 'nine-grid-translation',
+        modelId: model,
+        resultText: translations.map((item) => item.descriptionZh).join('\n'),
+        userInputs: activeShot.nineGrid.panels.map((panel) => panel.description),
+        projectConfig: [`panelCount: ${activeShot.nineGrid.panels.length}`],
+        fixedRules: ['translate storyboard panel descriptions for display only'],
       });
 
       showAlert('已生成中文翻译展示，可切换查看。', { type: 'success' });
@@ -1611,6 +2717,14 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
             status: 'panels_ready',
           },
         };
+      });
+      appendShotLightweightPromptRecord(activeShot.id, {
+        operation: 'nine-grid-panel-rewrite',
+        modelId: model,
+        resultText: revisedPanels.map((panel) => panel.description).join('\n'),
+        userInputs: [normalizedInstruction, ...activeShot.nineGrid.panels.map((panel) => panel.description)],
+        projectConfig: [`visualStyle: ${visualStyle}`],
+        fixedRules: ['rewrite storyboard grid panel descriptions by user instruction'],
       });
 
       showAlert('AI 已按你的要求改写九宫格文案，请复核后生成图片。', { type: 'success' });
@@ -1825,7 +2939,7 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
             shotIndex={activeShotIndex}
             totalShots={project.shots.length}
             scriptData={project.scriptData}
-            currentVideoModelId={activeShot.videoModel || DEFAULTS.videoModel}
+            currentVideoModelId={activeShot.videoModel || resolvedDefaultVideoModelId}
             nextShotHasStartFrame={!!project.shots[activeShotIndex + 1]?.keyframes?.find(k => k.type === 'start')?.imageUrl}
             isAIOptimizing={isAIGenerating}
             isAIReassessing={isAIReassessing}
@@ -1860,15 +2974,19 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
             onAddProp={(propId) => updateShot(activeShot.id, s => ({ ...s, props: [...(s.props || []), propId] }))}
             onRemoveProp={(propId) => updateShot(activeShot.id, s => ({ ...s, props: (s.props || []).filter(id => id !== propId) }))}
             onGenerateKeyframe={(type) => handleGenerateKeyframe(activeShot, type)}
+            onOpenKeyframeAudit={openKeyframeGenerationAudit}
+            onRepairKeyframeWithCasting={handleRepairKeyframeWithCasting}
             onUploadKeyframe={(type) => handleUploadKeyframeImage(activeShot, type)}
             onEditKeyframePrompt={(type, prompt) => setEditModal({ type: 'keyframe', value: prompt, frameType: type })}
             onOptimizeKeyframeWithAI={(type) => handleOptimizeKeyframeWithAI(type)}
             onOptimizeBothKeyframes={handleOptimizeBothKeyframes}
             onCopyPreviousEndFrame={handleCopyPreviousEndFrame}
             onCopyNextStartFrame={handleCopyNextStartFrame}
+            onApproveKeyframeAnchor={handleApproveKeyframeIdentityAnchor}
             useAIEnhancement={useAIEnhancement}
             onToggleAIEnhancement={() => setUseAIEnhancement(!useAIEnhancement)}
             onGenerateVideo={(aspectRatio, duration, modelId) => handleGenerateVideo(activeShot, aspectRatio, duration, modelId)}
+            onOpenVideoAudit={openVideoGenerationAudit}
             onGenerateDubbing={(mode, text, modelId) => handleGenerateDubbing(activeShot, mode, text, modelId)}
             onClearDubbing={() =>
               updateShot(activeShot.id, (s) => ({
@@ -1899,8 +3017,8 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
               // 如果videoPrompt不存在，动态生成一个
               let promptValue = activeShot.interval?.videoPrompt;
               if (!promptValue) {
-                const selectedModelInput = activeShot.videoModel || DEFAULTS.videoModel;
-                const selectedModel = resolveVideoModelRouting(selectedModelInput).normalizedModelId;
+                const selectedModelInput = activeShot.videoModel || resolvedDefaultVideoModelId;
+                const selectedModel = selectedModelInput;
                 const projectLanguage = project.language || project.scriptData?.language || '中文';
                 const visualStyle = project.visualStyle || project.scriptData?.visualStyle || 'live-action';
                 const promptDuration =
@@ -1911,19 +3029,16 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
                 const startKf = activeShot.keyframes?.find(k => k.type === 'start');
                 const endKf = activeShot.keyframes?.find(k => k.type === 'end');
                 const videoInputMode = activeShot.videoInputMode || getRecommendedVideoInputMode(selectedModel);
-                const routedFrames = routeVideoFrameInputs(
+                const isNineGridMode = videoInputMode === 'storyboard-grid' && hasApprovedStoryboardGridAnchor(activeShot, videoInputMode);
+                const rawRoutedFrames = routeVideoFrameInputs(
                   selectedModel,
                   startKf?.imageUrl,
                   endKf?.imageUrl,
                   videoInputMode
                 );
-                // 首帧等于九宫格图 + 已选择网格模式时触发网格分镜提示词
-                const isNineGridMode = (
-                  videoInputMode === 'storyboard-grid' &&
-                  activeShot.nineGrid?.status === 'completed' &&
-                  activeShot.nineGrid?.imageUrl &&
-                  startKf?.imageUrl === activeShot.nineGrid.imageUrl
-                );
+                const routedFrames = isNineGridMode
+                  ? { ...rawRoutedFrames, startImage: undefined, endImage: undefined }
+                  : rawRoutedFrames;
                 promptValue = buildVideoPrompt(
                   activeShot.actionSummary,
                   activeShot.cameraMovement,
@@ -1940,17 +3055,15 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
                 );
               }
               const editProjectLanguage = project.language || project.scriptData?.language || '中文';
-              const editStartKf = activeShot.keyframes?.find(k => k.type === 'start');
-              const editVideoInputMode = activeShot.videoInputMode || getRecommendedVideoInputMode(activeShot.videoModel || DEFAULTS.videoModel);
-              const editIsNineGridMode = (
-                editVideoInputMode === 'storyboard-grid' &&
-                activeShot.nineGrid?.status === 'completed' &&
-                activeShot.nineGrid?.imageUrl &&
-                editStartKf?.imageUrl === activeShot.nineGrid.imageUrl
-              );
+              const editVideoInputMode = activeShot.videoInputMode || getRecommendedVideoInputMode(activeShot.videoModel || resolvedDefaultVideoModelId);
+              const editIsNineGridMode = editVideoInputMode === 'storyboard-grid' && hasApprovedStoryboardGridAnchor(activeShot, editVideoInputMode);
               if (editIsNineGridMode && promptValue) {
                 const panelCountForGuard = activeShot.nineGrid?.layout?.panelCount || activeShot.nineGrid?.panels?.length || 9;
                 promptValue = ensureNineGridVideoPromptGuardrails(promptValue, panelCountForGuard, editProjectLanguage, promptTemplates);
+              }
+              if (promptValue) {
+                const identityAnchorStatus = resolveVideoIdentityAnchorStatus(activeShot, Boolean(editIsNineGridMode));
+                promptValue = buildVideoOfficialCastingPrompt(promptValue, activeShot, identityAnchorStatus);
               }
               setEditModal({ 
                 type: 'video', 
@@ -1984,7 +3097,17 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
             )
           }
           onRegenerateImage={handleRegenerateNineGridImage}
+          onRepairImage={
+            (activeShot.characters || []).some((charId) => {
+              const character = project.scriptData?.characters?.find((item) => String(item.id) === String(charId));
+              return isCharacterCastingLocked(character);
+            })
+              ? handleRepairNineGridImage
+              : undefined
+          }
+          onApproveIdentityAnchor={handleApproveNineGridIdentityAnchor}
           onConfirmPanels={(panels) => handleConfirmNineGridPanels(activeShot.id, panels)}
+          onOpenAudit={openStoryboardImageGenerationAudit}
           onUpdatePanel={handleUpdateNineGridPanel}
           onTranslatePanels={handleTranslateNineGridPanels}
           onRevisePanels={handleReviseNineGridPanels}
@@ -2033,6 +3156,12 @@ const StageDirector: React.FC<Props> = ({ project, updateProject, onApiKeyError,
         onAIInstructionChange={(aiInstruction) =>
           setEditModal(editModal ? { ...editModal, aiInstruction } : null)
         }
+      />
+
+      <GenerationAuditPanel
+        isOpen={!!generationAudit}
+        snapshot={generationAudit}
+        onClose={() => setGenerationAudit(null)}
       />
 
       {/* Image Preview Modal */}

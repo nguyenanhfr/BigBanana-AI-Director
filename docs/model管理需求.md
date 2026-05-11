@@ -1,6 +1,8 @@
-现在的模型是配置固定的 api.antsk.cn
-我希望增加一个模型管理的菜单，可以动态的管理和配置模型，包括对话模型、画图模型、和视频模型，因为有可能要用其他渠道商。
-但我希望默认还是使用 api.antsk.cn，可以增加折扣广告，因为这是我的开源项目，我是靠api.antsk.cn 的模型盈利。
+> 历史需求草案已保留，但当前默认平台已经切换为 `https://rebuild.xima.ai`。如果本文档中的示例、命名或默认值与当前产品不一致，请以代码和工程概览为准。
+
+现在的模型需要支持默认接入 `https://rebuild.xima.ai`
+我希望增加一个模型管理的菜单，可以动态地管理和配置模型，包括对话模型、画图模型和视频模型，因为有可能要用其他渠道商。
+但我希望默认还是使用 `https://rebuild.xima.ai`，同时保留手动切换兼容 `new-api` 站点的能力。
 
 对话模型使用 /v1/chat/completions
 画图模型使用 
@@ -115,14 +117,14 @@ if (aspectRatio === '9:16') {
 
 ### API 端点
 ```
-POST https://api.antsk.cn/v1beta/models/gemini-3-pro-image-preview:generateContent
+POST https://rebuild.xima.ai/v1beta/models/gemini-3-pro-image-preview:generateContent
 ```
 
 ### 完整 curl 示例
 
 #### 横屏图片生成（默认，纯文本提示词）
 ```bash
-curl -X POST "https://api.antsk.cn/v1beta/models/gemini-3-pro-image-preview:generateContent" \
+curl -X POST "https://rebuild.xima.ai/v1beta/models/gemini-3-pro-image-preview:generateContent" \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer YOUR_API_KEY" \
   -d '{
@@ -140,7 +142,7 @@ curl -X POST "https://api.antsk.cn/v1beta/models/gemini-3-pro-image-preview:gene
 
 #### 竖屏图片生成（需要 imageConfig）
 ```bash
-curl -X POST "https://api.antsk.cn/v1beta/models/gemini-3-pro-image-preview:generateContent" \
+curl -X POST "https://rebuild.xima.ai/v1beta/models/gemini-3-pro-image-preview:generateContent" \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer YOUR_API_KEY" \
   -d '{
@@ -161,7 +163,7 @@ curl -X POST "https://api.antsk.cn/v1beta/models/gemini-3-pro-image-preview:gene
 
 #### 带参考图片的图片生成（横屏）
 ```bash
-curl -X POST "https://api.antsk.cn/v1beta/models/gemini-3-pro-image-preview:generateContent" \
+curl -X POST "https://rebuild.xima.ai/v1beta/models/gemini-3-pro-image-preview:generateContent" \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer YOUR_API_KEY" \
   -d '{
@@ -304,24 +306,24 @@ function getValidDuration(duration) {
 
 1. **创建任务**：
 ```
-POST https://api.antsk.cn/v1/videos
+POST https://rebuild.xima.ai/v1/videos
 ```
 
 2. **查询状态**：
 ```
-GET https://api.antsk.cn/v1/videos/{taskId}
+GET https://rebuild.xima.ai/v1/videos/{taskId}
 ```
 
 3. **获取视频**：
 ```
-GET https://api.antsk.cn/v1/videos/{videoId}/content
+GET https://rebuild.xima.ai/v1/videos/{videoId}/content
 ```
 
 ### 完整 curl 示例
 
 #### 步骤 1：创建横屏视频任务（16:9，8秒，纯文本）
 ```bash
-curl -X POST "https://api.antsk.cn/v1/videos" \
+curl -X POST "https://rebuild.xima.ai/v1/videos" \
   -H "Authorization: Bearer YOUR_API_KEY" \
   -F "model=sora-2" \
   -F "prompt=一只橘猫在阳光明媚的花园里追逐蝴蝶，慢动作拍摄，电影级画质" \
@@ -341,7 +343,7 @@ curl -X POST "https://api.antsk.cn/v1/videos" \
 #### 步骤 1（变体）：创建竖屏视频任务（9:16，12秒，带参考图）
 ```bash
 # 需要先准备参考图片文件 reference.png
-curl -X POST "https://api.antsk.cn/v1/videos" \
+curl -X POST "https://rebuild.xima.ai/v1/videos" \
   -H "Authorization: Bearer YOUR_API_KEY" \
   -F "model=sora-2" \
   -F "prompt=从这张照片开始，镜头缓慢推进，背景逐渐虚化，呈现出梦幻般的氛围" \
@@ -352,7 +354,7 @@ curl -X POST "https://api.antsk.cn/v1/videos" \
 
 #### 步骤 2：轮询查询任务状态
 ```bash
-curl -X GET "https://api.antsk.cn/v1/videos/task_abc123xyz" \
+curl -X GET "https://rebuild.xima.ai/v1/videos/task_abc123xyz" \
   -H "Accept: application/json" \
   -H "Authorization: Bearer YOUR_API_KEY"
 ```
@@ -381,7 +383,7 @@ curl -X GET "https://api.antsk.cn/v1/videos/task_abc123xyz" \
 #### 步骤 3：获取视频内容
 ```bash
 # 方式1: 通过 content 接口获取
-curl -X GET "https://api.antsk.cn/v1/videos/video_xyz789abc/content" \
+curl -X GET "https://rebuild.xima.ai/v1/videos/video_xyz789abc/content" \
   -H "Accept: application/json" \
   -H "Authorization: Bearer YOUR_API_KEY" \
   -o output_video.mp4
@@ -395,7 +397,7 @@ curl -o output_video.mp4 "https://cdn.example.com/videos/video_xyz789abc.mp4"
 #!/bin/bash
 
 API_KEY="YOUR_API_KEY"
-API_BASE="https://api.antsk.cn/v1"
+API_BASE="https://rebuild.xima.ai/v1"
 
 # 1. 创建任务
 echo "创建视频生成任务..."
@@ -552,14 +554,14 @@ function getActualModelName(baseModel, hasImages, aspectRatio) {
 
 ### API 端点
 ```
-POST https://api.antsk.cn/v1/chat/completions
+POST https://rebuild.xima.ai/v1/chat/completions
 ```
 
 ### 完整 curl 示例
 
 #### 横屏视频 - 文本生成（Text to Video）
 ```bash
-curl -X POST "https://api.antsk.cn/v1/chat/completions" \
+curl -X POST "https://rebuild.xima.ai/v1/chat/completions" \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer YOUR_API_KEY" \
   -d '{
@@ -578,7 +580,7 @@ curl -X POST "https://api.antsk.cn/v1/chat/completions" \
 
 #### 竖屏视频 - 文本生成（Text to Video）
 ```bash
-curl -X POST "https://api.antsk.cn/v1/chat/completions" \
+curl -X POST "https://rebuild.xima.ai/v1/chat/completions" \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer YOUR_API_KEY" \
   -d '{
@@ -597,7 +599,7 @@ curl -X POST "https://api.antsk.cn/v1/chat/completions" \
 
 #### 横屏视频 - 图片生成（Image to Video，单张参考图）
 ```bash
-curl -X POST "https://api.antsk.cn/v1/chat/completions" \
+curl -X POST "https://rebuild.xima.ai/v1/chat/completions" \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer YOUR_API_KEY" \
   -d '{
@@ -624,7 +626,7 @@ curl -X POST "https://api.antsk.cn/v1/chat/completions" \
 
 #### 竖屏视频 - 图片生成（Image to Video，多张参考图）
 ```bash
-curl -X POST "https://api.antsk.cn/v1/chat/completions" \
+curl -X POST "https://rebuild.xima.ai/v1/chat/completions" \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer YOUR_API_KEY" \
   -d '{
@@ -760,7 +762,7 @@ const verticalVideo = await SoraAPI.generateVideo({
 
 ```javascript
 // 横屏视频（有图片）
-const horizontalVideoWithImage = await fetch('https://api.antsk.cn/v1/chat/completions', {
+const horizontalVideoWithImage = await fetch('https://rebuild.xima.ai/v1/chat/completions', {
     method: 'POST',
     headers: {
         'Content-Type': 'application/json',
@@ -779,7 +781,7 @@ const horizontalVideoWithImage = await fetch('https://api.antsk.cn/v1/chat/compl
 });
 
 // 竖屏视频（无图片）
-const verticalVideoTextOnly = await fetch('https://api.antsk.cn/v1/chat/completions', {
+const verticalVideoTextOnly = await fetch('https://rebuild.xima.ai/v1/chat/completions', {
     method: 'POST',
     headers: {
         'Content-Type': 'application/json',

@@ -55,7 +55,28 @@ export const resolveOpenAiImageEndpoint = (
   return normalized;
 };
 
-export const mapAspectRatioToOpenAiImageSize = (aspectRatio: AspectRatio): string => {
+const isDoubaoSeedreamModel = (modelIdentity: string): boolean => /doubao-seedream/i.test(modelIdentity);
+
+export const mapAspectRatioToOpenAiImageSize = (
+  aspectRatio: AspectRatio,
+  model?: Partial<ImageModelDefinition> | string | null
+): string => {
+  const modelIdentity = typeof model === 'string'
+    ? model
+    : `${model?.id || ''} ${model?.apiModel || ''} ${model?.name || ''}`;
+
+  if (isDoubaoSeedreamModel(modelIdentity)) {
+    switch (aspectRatio) {
+      case '9:16':
+        return '1440x2560';
+      case '1:1':
+        return '2048x2048';
+      case '16:9':
+      default:
+        return '2560x1440';
+    }
+  }
+
   switch (aspectRatio) {
     case '9:16':
       return '1024x1536';

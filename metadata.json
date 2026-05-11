@@ -1,5 +1,5 @@
 {
-  "name": "BigBanana AI Director",
-  "description": "A professional AI-assisted video production workbench utilizing antsk AI models for script-to-video workflow with precise keyframe control.",
+  "name": "Xima AI Director",
+  "description": "An AI-assisted motion comic and short drama workbench with Xima as the default platform and precise keyframe control.",
   "requestFramePermissions": []
 }

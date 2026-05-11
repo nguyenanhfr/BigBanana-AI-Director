@@ -3,6 +3,7 @@ import { Activity, ArrowLeft, CreditCard, Key, Loader2, Power, RefreshCcw, User 
 import { useNavigate } from 'react-router-dom';
 import { useAlert } from './GlobalAlert';
 import { setGlobalApiKey } from '../services/aiService';
+import { APP_NAME, PLATFORM_NAME } from '../constants/brand';
 import {
   NewApiLog,
   NewApiLogStats,
@@ -25,6 +26,7 @@ import {
   getNewApiSelf,
   getNewApiSubscriptionPlans,
   getNewApiSubscriptionSelf,
+  getNewApiTokenKey,
   getNewApiTasks,
   getNewApiTokens,
   getNewApiTopupInfo,
@@ -38,6 +40,7 @@ import {
   requestNewApiSubscriptionEpayPay,
   requestNewApiSubscriptionStripePay,
   sendNewApiVerificationCode,
+  setNewApiEndpoint,
   updateNewApiTokenStatus,
   verifyNewApiTwoFactor,
 } from '../services/newApiService';
@@ -57,11 +60,12 @@ import {
   TOKEN_STATUS_DISABLED,
   TOKEN_STATUS_ENABLED,
 } from './account-center/utils';
+import { EndpointSwitcher } from './account-center/EndpointSwitcher';
 import { cardClassName, SectionCard } from './account-center/ui';
 import { TokensPanel } from './account-center/TokensPanel';
 
 const createDefaultTokenForm = (): TokenFormState => ({
-  name: 'BigBanana',
+  name: 'Xima-创作主 Key',
   unlimitedQuota: true,
   creditsLimit: '1',
   expiredAt: '',
@@ -77,7 +81,7 @@ const ACCOUNT_TABS = [
 const NewApiConsole: React.FC = () => {
   const navigate = useNavigate();
   const { showAlert } = useAlert();
-  const activeEndpoint = getNewApiEndpoint();
+  const [activeEndpoint, setActiveEndpoint] = useState(() => getNewApiEndpoint());
 
   const [status, setStatus] = useState<NewApiStatus | null>(null);
   const [statusLoading, setStatusLoading] = useState(true);
@@ -622,7 +626,7 @@ const NewApiConsole: React.FC = () => {
       });
       await loadTokens(1);
       setTokenForm(createDefaultTokenForm());
-      showAlert('令牌已创建，请在列表中复制或直接设为当前创作 Key。', { type: 'success' });
+      showAlert('令牌已创建。现在可直接点击“设为项目 Key”自动回填当前项目。', { type: 'success' });
       return true;
     } catch (error) {
       showAlert(error instanceof Error ? error.message : '创建令牌失败', { type: 'error' });
@@ -663,15 +667,40 @@ const NewApiConsole: React.FC = () => {
   };
 
   const handleCopyToken = async (token: NewApiToken) => {
-    await navigator.clipboard.writeText(`sk-${token.key}`);
-    showAlert('令牌已复制到剪贴板。', { type: 'success' });
+    setTokensLoading(true);
+    try {
+      const plaintextKey = await getNewApiTokenKey(token.id);
+      await navigator.clipboard.writeText(plaintextKey);
+      showAlert('已复制该令牌的明文 Key。', { type: 'success' });
+    } catch (error) {
+      showAlert(error instanceof Error ? error.message : '获取令牌明文 Key 失败，请前往 Xima 平台手动复制。', { type: 'error' });
+    } finally {
+      setTokensLoading(false);
+    }
   };
 
-  const handleUseTokenInProject = (token: NewApiToken) => {
-    const fullKey = `sk-${token.key}`;
-    localStorage.setItem('antsk_api_key', fullKey);
-    setGlobalApiKey(fullKey);
-    showAlert('已将该令牌设为当前项目的全局 API Key。', { type: 'success' });
+  const handleUseTokenInProject = async (token: NewApiToken) => {
+    setTokensLoading(true);
+    try {
+      const plaintextKey = await getNewApiTokenKey(token.id);
+      setGlobalApiKey(plaintextKey);
+      showAlert('已将该令牌的明文 Key 设为当前站点的项目 API Key。', { type: 'success' });
+    } catch (error) {
+      showAlert(error instanceof Error ? error.message : '获取令牌明文 Key 失败，请前往 Xima 平台手动复制。', { type: 'error' });
+    } finally {
+      setTokensLoading(false);
+    }
+  };
+
+  const handleEndpointChange = (endpoint: string) => {
+    const nextEndpoint = setNewApiEndpoint(endpoint);
+    clearNewApiSession();
+    resetWorkspaceState();
+    setNeedsTwoFactor(false);
+    setSession(null);
+    setStatus(null);
+    setActiveEndpoint(nextEndpoint);
+    showAlert(`当前连接站点已切换到 ${nextEndpoint}`, { type: 'success' });
   };
 
   const currentTab = ACCOUNT_TABS.find((item) => item.key === activeTab) || ACCOUNT_TABS[0];
@@ -685,10 +714,13 @@ const NewApiConsole: React.FC = () => {
               <ArrowLeft className="w-3 h-3 group-hover:-translate-x-1 transition-transform" /> 返回
             </button>
             <h1 className="text-3xl font-light text-[var(--text-primary)] tracking-tight mb-2 flex items-center gap-3">
-              账号中心
+              {PLATFORM_NAME} 账户中心
               <span className="text-[var(--text-muted)] text-lg">/</span>
               <span className="text-[var(--text-muted)] text-sm font-mono tracking-widest uppercase">Account Center</span>
             </h1>
+            <p className="max-w-3xl text-xs leading-relaxed text-[var(--text-tertiary)]">
+              {APP_NAME} 默认接入 {PLATFORM_NAME}，你可以在这里管理余额、订阅、令牌与调用日志，也可以按需切换到其他兼容的 new-api 站点。
+            </p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
             <button onClick={() => void loadStatusAndSession(activeEndpoint)} className="group flex items-center gap-2 px-4 py-3 border border-[var(--border-primary)] text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:border-[var(--border-secondary)] transition-colors">
@@ -703,6 +735,14 @@ const NewApiConsole: React.FC = () => {
             )}
           </div>
         </header>
+
+        <div className="mb-6">
+          <EndpointSwitcher
+            activeEndpoint={activeEndpoint}
+            isLoading={statusLoading || authLoading}
+            onApply={handleEndpointChange}
+          />
+        </div>
 
         {!session ? (
           <div className="flex items-center justify-center py-12">
@@ -731,7 +771,7 @@ const NewApiConsole: React.FC = () => {
               <div className={`${cardClassName} min-w-0 p-5`}>
                 <div className="w-12 h-12 border border-[var(--border-secondary)] flex items-center justify-center bg-[var(--accent-bg)] text-[var(--accent-text)]"><User className="w-6 h-6" /></div>
                 <div className="mt-4 break-words text-sm font-bold text-[var(--text-primary)] tracking-wide">{session.username}</div>
-                <div className="mt-1 text-[10px] text-[var(--text-tertiary)] font-mono">已登录，可直接管理余额、令牌与日志</div>
+                <div className="mt-1 text-[10px] text-[var(--text-tertiary)] font-mono">已登录，可直接管理余额、令牌、日志与当前连接平台</div>
                 <div className="mt-5 grid gap-3">
                   <div className="min-w-0 border border-[var(--border-primary)] bg-[var(--bg-secondary)] px-4 py-3"><div className="text-[10px] font-mono uppercase tracking-widest text-[var(--text-muted)]">余额</div><div className="mt-2 break-all text-2xl font-light text-[var(--text-primary)]">{formatQuotaInUsd(session.user?.quota, status)}</div></div>
                   <div className="min-w-0 border border-[var(--border-primary)] bg-[var(--bg-secondary)] px-4 py-3"><div className="text-[10px] font-mono uppercase tracking-widest text-[var(--text-muted)]">用户组</div><div className="mt-2 break-words text-sm font-medium text-[var(--text-secondary)]">{session.user?.group || '默认分组'}</div></div>

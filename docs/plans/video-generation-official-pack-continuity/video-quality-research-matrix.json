@@ -1,0 +1,86 @@
+{
+  "schemaVersion": 1,
+  "acceptanceTarget": "storyboard-quality-xiaoshou-continuity",
+  "notes": [
+    "Research-only matrix. Do not migrate any run into product code until a real artifact receives manual pass.",
+    "Pass means sampled video frames match the approved nine-grid storyboard identity stability, not merely less drift."
+  ],
+  "defaults": {
+    "seconds": 5,
+    "size": "1280x720",
+    "mode": "array-only",
+    "promptVariant": "storyboardQualityMicroMotion"
+  },
+  "assets": {
+    "targetStoryboard": "docs/plans/character-casting-offset-acceptance/artifacts-keyframe-acceptance-env-v3/01-shot-1-storyboard.png",
+    "targetStartFrame": "docs/plans/character-casting-offset-acceptance/artifacts-keyframe-acceptance-env-v3/01-shot-1-start-keyframe.png",
+    "officialSource": "docs/plans/character-casting-offset-acceptance/artifacts-keyframe-acceptance-env-v3/official-pack/source.png",
+    "officialTurnaround": "docs/plans/character-casting-offset-acceptance/artifacts-keyframe-acceptance-env-v3/official-pack/turnaroundSheet.png"
+  },
+  "promptVariants": {
+    "storyboardQualityMicroMotion": "Use the provided storyboard or frame image as the source of truth for character identity and composition. The character must remain the exact same mint-green round fluffy plush creature from the reference. Preserve the same face shape, large green eyes, cream face patch, pink cheeks and paws, green triangular cheek marks, white daisy hair accessory, and gold ear rings. Do not redesign the character. No horns, no long ears, no goat, deer, dog, cat, human, or generic mascot transformation. Motion is optional and must collapse before identity changes. Use only tiny safe motion: blink, subtle breathing, tiny eye movement, and a slight peek. Keep the camera mostly locked and preserve the storyboard composition. Avoid species change, new anatomy, elongated body, different fur color, missing accessories, hard-shell texture, realistic animal redesign, extra limbs, horns, long ears, humanized face, split-screen grid, collage, UI, text, or watermark.",
+    "storyboardQualityLockedCamera": "Use the provided storyboard or frame image as a strict visual identity lock. Generate a near-static video shot that preserves the exact same Xiaoshou character from the reference: mint-green round fluffy plush body, large green eyes, cream face, pink cheeks and paws, green triangular cheek marks, white daisy hair accessory, and gold ear rings. Keep the camera locked. Only allow blink, subtle breathing, and tiny eye movement. If any motion would alter identity, remove the motion. No horns, no long ears, no species change, no body stretch, no redesign, no text, no watermark.",
+    "panelClipIdentityLock": "Use the first reference image as the opening frame and strict identity source. Animate only a tiny 2D-to-video style motion while preserving the exact same character silhouette, face, colors, accessories, plush material, and composition. The character may blink or breathe subtly but must not walk, turn, stretch, transform, or be redrawn as another creature. Preserve storyboard-quality identity above all motion."
+  },
+  "runs": [
+    {
+      "id": "storyboard-whole-start-only-v1",
+      "description": "Use the full approved storyboard as the only video reference to test whether the model preserves the exact storyboard-quality character.",
+      "model": "doubao-seedance-2-0-260128",
+      "mode": "singular-only",
+      "startFrame": "targetStoryboard",
+      "references": [],
+      "promptVariant": "storyboardQualityLockedCamera"
+    },
+    {
+      "id": "startframe-plus-pack-array-v1",
+      "description": "Retest the strongest previous clue using approved start frame plus official pack references.",
+      "model": "doubao-seedance-2-0-260128",
+      "mode": "array-only",
+      "startFrame": "targetStartFrame",
+      "references": [
+        "officialSource",
+        "officialTurnaround"
+      ],
+      "promptVariant": "storyboardQualityMicroMotion"
+    },
+    {
+      "id": "storyboard-plus-pack-array-v1",
+      "description": "Use the whole storyboard as first reference, then append official source and turnaround.",
+      "model": "doubao-seedance-2-0-260128",
+      "mode": "array-only",
+      "startFrame": "targetStoryboard",
+      "references": [
+        "officialSource",
+        "officialTurnaround"
+      ],
+      "promptVariant": "storyboardQualityMicroMotion"
+    },
+    {
+      "id": "storyboard-plus-pack-veo-v1",
+      "description": "Try the strongest storyboard plus pack input on Veo 3.1 Fast to check whether the limitation is model-specific.",
+      "model": "veo_3_1-fast",
+      "mode": "array-only",
+      "startFrame": "targetStoryboard",
+      "references": [
+        "officialSource",
+        "officialTurnaround"
+      ],
+      "seconds": 8,
+      "promptVariant": "storyboardQualityLockedCamera"
+    },
+    {
+      "id": "startframe-plus-pack-seedance15-v1",
+      "description": "Try Seedance 1.5 Pro with the same low-motion identity lock to compare identity preservation.",
+      "model": "doubao-seedance-1-5-pro",
+      "mode": "array-only",
+      "startFrame": "targetStartFrame",
+      "references": [
+        "officialSource",
+        "officialTurnaround"
+      ],
+      "seconds": 4,
+      "promptVariant": "storyboardQualityLockedCamera"
+    }
+  ]
+}

@@ -283,6 +283,7 @@ const callNewApi = async ({ endpoint, path, method = 'GET', body, jar, userId })
   }
 
   if (userId) {
+    headers['X-Xima-User'] = String(userId);
     headers['New-Api-User'] = String(userId);
   }
 
@@ -606,6 +607,12 @@ export const createNewApiProxyHandler = () => {
 
       if (pathname === '/api/new-api/tokens' && req.method === 'POST') {
         await proxyAuthed(req, res, '/api/token/', { method: 'POST', body });
+        return;
+      }
+
+      const tokenKeyMatch = pathname.match(/^\/api\/new-api\/tokens\/(\d+)\/key$/);
+      if (tokenKeyMatch && req.method === 'POST') {
+        await proxyAuthed(req, res, `/api/token/${tokenKeyMatch[1]}/key`, { method: 'POST' });
         return;
       }
 

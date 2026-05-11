@@ -1,6 +1,5 @@
-const DEFAULT_NEW_API_ENDPOINT = String(import.meta.env.VITE_NEW_API_ENDPOINT ?? 'https://api.antsk.cn').trim() || 'https://api.antsk.cn';
+import { getCurrentEndpoint, setCurrentEndpoint } from './currentPlatformService';
 
-const NEW_API_ENDPOINT_STORAGE_KEY = 'bigbanana_new_api_endpoint';
 const NEW_API_SESSION_STORAGE_KEY = 'bigbanana_new_api_session';
 
 const normalizeEndpoint = (endpoint: string): string => String(endpoint || '').trim().replace(/\/+$/, '');
@@ -272,6 +271,28 @@ export interface NewApiTasksQuery {
   endTimestamp?: number;
 }
 
+const normalizePlaintextTokenKey = (value: unknown): string => {
+  if (typeof value === 'string') {
+    const normalized = value.trim();
+    if (!normalized) {
+      throw new Error('接口未返回可用的明文 Key。');
+    }
+    return normalized.startsWith('sk-') ? normalized : `sk-${normalized}`;
+  }
+
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    for (const key of ['key', 'token', 'plaintext_key', 'plaintextKey', 'value']) {
+      if (typeof record[key] === 'string' && record[key]?.trim()) {
+        const normalized = record[key].trim();
+        return normalized.startsWith('sk-') ? normalized : `sk-${normalized}`;
+      }
+    }
+  }
+
+  throw new Error('接口未返回可用的明文 Key。');
+};
+
 const unwrapEnvelope = <T>(payload: NewApiEnvelope<T>): T => {
   if (!payload.success) {
     throw new Error(payload.message || '请求失败');
@@ -317,21 +338,11 @@ const saveSession = (session: NewApiSession | null) => {
 };
 
 export const getNewApiEndpoint = (): string => {
-  const endpoint = normalizeEndpoint(DEFAULT_NEW_API_ENDPOINT);
-  if (typeof window !== 'undefined') {
-    const stored = window.localStorage.getItem(NEW_API_ENDPOINT_STORAGE_KEY);
-    if (stored && normalizeEndpoint(stored) !== endpoint) {
-      window.localStorage.removeItem(NEW_API_ENDPOINT_STORAGE_KEY);
-    }
-  }
-  return endpoint;
+  return getCurrentEndpoint();
 };
 
 export const setNewApiEndpoint = (endpoint: string): string => {
-  if (typeof window !== 'undefined') {
-    window.localStorage.removeItem(NEW_API_ENDPOINT_STORAGE_KEY);
-  }
-  return getNewApiEndpoint();
+  return setCurrentEndpoint(endpoint);
 };
 
 export const getNewApiSession = (): NewApiSession | null => {
@@ -508,6 +519,13 @@ export const redeemNewApiCode = async (code: string): Promise<number> => {
 export const getNewApiTokens = async (page = 1, pageSize = 10): Promise<NewApiPage<NewApiToken>> => {
   const payload = await proxyFetch<NewApiEnvelope<NewApiPage<NewApiToken>>>(`/api/new-api/tokens${buildQueryString({ p: page, size: pageSize })}`);
   return unwrapEnvelope(payload);
+};
+
+export const getNewApiTokenKey = async (tokenId: number): Promise<string> => {
+  const payload = await proxyFetch<NewApiEnvelope<unknown>>(`/api/new-api/tokens/${tokenId}/key`, {
+    method: 'POST',
+  });
+  return normalizePlaintextTokenKey(unwrapEnvelope(payload));
 };
 
 export const createNewApiToken = async (input: NewApiTokenCreatePayload): Promise<void> => {

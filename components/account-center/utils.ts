@@ -63,6 +63,11 @@ export const maskTokenKey = (key: string) => {
   return `sk-${key.slice(0, 4)}********${key.slice(-4)}`;
 };
 
+export const hasTokenPlaintextKey = (key: string | undefined | null) => {
+  const value = String(key || '').trim();
+  return !!value && !value.includes('*');
+};
+
 export const normalizePayMethods = (value: NewApiPayMethod[] | string | undefined): NewApiPayMethod[] => {
   if (!value) return [];
   if (Array.isArray(value)) return value;

@@ -23,4 +23,8 @@ dist-ssr
 *.sln
 *.sw?
 /.vs
-/docs
+.env
+/.codex-tmp
+
+# Local AI acceptance artifacts are large and regenerated from docs/plans manifests.
+docs/plans/**/artifacts*/

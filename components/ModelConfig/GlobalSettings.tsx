@@ -7,6 +7,7 @@ import React, { useState, useEffect } from 'react';
 import { Key, Loader2, CheckCircle, AlertCircle, ExternalLink, Gift, Sparkles } from 'lucide-react';
 import { getGlobalApiKey, setGlobalApiKey } from '../../services/modelRegistry';
 import { verifyApiKey } from '../../services/modelService';
+import { OFFICIAL_WEBSITE_URL } from '../../constants/brand';
 import { USER_MANUAL_URL } from '../../constants/links';
 
 interface GlobalSettingsProps {
@@ -78,20 +79,20 @@ const GlobalSettings: React.FC<GlobalSettingsProps> = ({ onRefresh }) => {
           <div className="flex-1">
             <h3 className="text-base font-bold text-[var(--text-primary)] mb-1 flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-[var(--warning-text)]" />
-              推荐使用 BigBanana API
+              推荐使用 Xima API
             </h3>
             <p className="text-xs text-[var(--text-tertiary)] mb-3 leading-relaxed">
               支持 GPT-5 系列、Claude 4.6 / 4.5、Gemini 3.1 Pro Preview、Gemini-3、Veo 3.1、Sora-2 等多种模型。
-              稳定快速，价格优惠。本开源项目由 BigBanana API 提供支持。
+              稳定快速，价格优惠。本开源项目由 Xima API 提供支持。
             </p>
             <div className="flex items-center gap-3">
               <a 
-                href="https://api.antsk.cn" 
+                href={OFFICIAL_WEBSITE_URL} 
                 target="_blank" 
                 rel="noreferrer"
                 className="px-4 py-2 bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)] text-xs font-bold rounded-lg hover:bg-[var(--btn-primary-hover)] transition-colors inline-flex items-center gap-1.5"
               >
-                立即购买
+                前往官网
                 <ExternalLink className="w-3 h-3" />
               </a>
               <a 
@@ -182,7 +183,7 @@ const GlobalSettings: React.FC<GlobalSettingsProps> = ({ onRefresh }) => {
       <div className="p-4 bg-[var(--bg-elevated)]/50 rounded-lg border border-[var(--border-primary)]">
         <h4 className="text-xs font-bold text-[var(--text-tertiary)] mb-2">配置说明</h4>
         <ul className="text-[10px] text-[var(--text-muted)] space-y-1 list-disc list-inside">
-          <li>全局 API Key 用于所有BigBanana API 内置模型的调用</li>
+          <li>全局 API Key 用于所有 Xima API 内置模型的调用</li>
           <li>你可以在各模型类别中调整模型参数（温度、Token 等）</li>
           <li>支持添加自定义模型，使用其他 API 服务</li>
           <li>所有配置仅保存在本地浏览器，不会上传到服务器</li>

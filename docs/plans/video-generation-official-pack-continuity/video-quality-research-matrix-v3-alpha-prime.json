@@ -1,0 +1,169 @@
+{
+  "schemaVersion": 1,
+  "phase": "alpha-prime",
+  "acceptanceTarget": "approved-nine-grid-storyboard-quality",
+  "productGate": {
+    "status": "closed",
+    "reason": "Phase alpha produced no W/Y pass. Alpha-prime may only test a target-pack baseline after explicit baseline verdict."
+  },
+  "notes": [
+    "This matrix is a research-only continuation after Phase alpha stopped.",
+    "It does not reuse failed generated Layer A assets from character-asset-pack-v1.",
+    "All candidates require targetPackBaseline verdict before provider calls.",
+    "Do not promote target-pack-v1 sourceReviewStatus=pending-review to pass without explicit baseline review."
+  ],
+  "providerPolicy": {
+    "phase": "alpha-prime",
+    "realProviderCallsAllowed": false
+  },
+  "layerVerdicts": {
+    "targetPackBaseline": "docs/plans/video-generation-official-pack-continuity/artifacts-keyframe-pivot/phase-alpha-prime/target-pack-baseline-verdict.json"
+  },
+  "defaults": {
+    "seconds": 5,
+    "size": "1280x720",
+    "mode": "tripath-alpha-prime-dry-run",
+    "model": "Apiflow/doubao-seedance-2-0-260128"
+  },
+  "assets": {
+    "targetStoryboard": "docs/plans/video-generation-official-pack-continuity/artifacts-video-quality-research/target-pack-v1/target-storyboard.png",
+    "targetPanel01": "docs/plans/video-generation-official-pack-continuity/artifacts-video-quality-research/target-pack-v1/target-panel-01.png",
+    "targetPanel08": "docs/plans/video-generation-official-pack-continuity/artifacts-video-quality-research/target-pack-v1/target-panel-08.png",
+    "targetPanel09": "docs/plans/video-generation-official-pack-continuity/artifacts-video-quality-research/target-pack-v1/target-panel-09.png",
+    "officialTurnaround": "docs/plans/video-generation-official-pack-continuity/artifacts-video-quality-research/target-pack-v1/official-turnaround.png"
+  },
+  "promptVariants": {
+    "alphaPrimeWStoryboard": "Use the single storyboard grid image as the only visual source. Interpret it by reading order, left-to-right and top-to-bottom, with one cell per shot and smooth transitions between cells. Preserve the exact Xiaoshou identity from the target-pack baseline: mint-green round fluffy plush body, large green eyes, cream face patch, pink cheeks and paws, green cheek marks, white daisy, and gold ear ring. Keep the forest stream, mossy rocks, and wooden bridge. If motion would change identity, reduce motion. No horns, no long ears, no animal redesign, no human, no text, no UI, no split-screen treatment beyond using the input grid as storyboard.",
+    "alphaPrimeYStaticSameFrame": "Use the first_frame and last_frame as identical identity anchors for a near-static single shot. Preserve exact Xiaoshou identity, target panel composition, plush material, accessories, forest stream, mossy rock, and wooden bridge. The video may only blink, breathe subtly, or hold nearly still. Do not redraw the character into another species, do not change camera composition, and do not invent new anatomy.",
+    "alphaPrimeYPanel08To09": "Use first_frame as the exact starting frame and last_frame as the exact ending frame. Create a near-static single shot where Xiaoshou gently settles from peeking on the mossy rock into resting on the same rock. Preserve the same approved Xiaoshou identity from both frames: mint-green round fluffy body, large green eyes when visible, cream face patch, pink cheeks and paws, green cheek marks, small ears, soft plush material, and the forest bridge stream scene. Motion must be tiny, slow, and identity-preserving. Do not redesign Xiaoshou into a generic plush doll, rabbit, cat, dog, deer, goat, human, or different mascot. Do not change body proportions, face structure, color palette, material, scene, or camera composition.",
+    "alphaPrimeYSameFramePanel08": "Use first_frame and last_frame as the same exact image. This is an identity preservation litmus test, not a motion test. Hold the approved Xiaoshou frame almost perfectly still for the full clip. Preserve the exact same Xiaoshou from the input: same mint-green plush body, same face structure, same large green eyes, same cream face patch, same pink cheeks and paws, same green cheek marks, same small ears, same body proportions, same soft plush material, same mossy rock, same forest bridge stream scene, and same camera composition. No pose change, no face change, no body proportion change, no beautification, no redesign, no new mascot, no rabbit/cat/dog/deer/goat/human, no camera reframing. If any motion is needed, use only imperceptible breathing or light shimmer without changing the character.",
+    "alphaPrimeXSingleRouteProbe": "Use the first reference image as the exact opening frame and strict composition source. This run only probes whether the current single-frame video route is available for the approved target-pack baseline. Preserve Xiaoshou identity and scene exactly. Motion must be tiny or absent. No horns, no long ears, no goat, deer, dog, cat, human, generic mascot, text, watermark, UI, split-screen, or collage.",
+    "alphaPrimeXSingleFastRouteProbe": "Use the first reference image as the exact opening frame and strict composition source. This run probes the provider-listed fast single-frame video route after the non-fast Apiflow route returned HTTP 502. Preserve Xiaoshou identity and scene exactly. Motion must be tiny or absent. No horns, no long ears, no goat, deer, dog, cat, human, generic mascot, text, watermark, UI, split-screen, or collage."
+  },
+  "runs": [
+    {
+      "id": "alpha-prime-W-target-storyboard-seedance20-v1",
+      "description": "W path retry using existing target storyboard as the baseline, without regenerated Layer A assets.",
+      "entry": "storyboard_sequence",
+      "requiresVerdict": "targetPackBaseline",
+      "seconds": 15,
+      "promptVariant": "alphaPrimeWStoryboard",
+      "imageInputs": [
+        {
+          "asset": "targetStoryboard",
+          "role": "storyboard_sequence",
+          "priority": "primary"
+        }
+      ]
+    },
+    {
+      "id": "alpha-prime-W-target-storyboard-seedance20-fast-v1",
+      "description": "W path retry using the provider-listed fast Seedance 2.0 model, to complete the current two-model Apiflow storyboard comparison.",
+      "entry": "storyboard_sequence",
+      "requiresVerdict": "targetPackBaseline",
+      "model": "Apiflow/doubao-seedance-2-0-fast-260128",
+      "seconds": 15,
+      "promptVariant": "alphaPrimeWStoryboard",
+      "imageInputs": [
+        {
+          "asset": "targetStoryboard",
+          "role": "storyboard_sequence",
+          "priority": "primary"
+        }
+      ]
+    },
+    {
+      "id": "alpha-prime-Y-panel08-same-frame-apiflow-fast-v1",
+      "description": "Y path same-frame first/last identity preservation litmus using target panel 08 with the currently available Apiflow fast model.",
+      "entry": "first_last_frame",
+      "requiresVerdict": "targetPackBaseline",
+      "model": "Apiflow/doubao-seedance-2-0-fast-260128",
+      "providerPayload": "apiflow_first_last_json",
+      "seconds": 5,
+      "promptVariant": "alphaPrimeYSameFramePanel08",
+      "imageInputs": [
+        {
+          "asset": "targetPanel08",
+          "role": "first_frame",
+          "priority": "primary"
+        },
+        {
+          "asset": "targetPanel08",
+          "role": "last_frame",
+          "priority": "primary"
+        }
+      ]
+    },
+    {
+      "id": "alpha-prime-Y-panel08-to-panel09-apiflow-fast-v1",
+      "description": "Y path first/last probe using two clear target storyboard panels on the same mossy rock scene with the currently available Apiflow fast model.",
+      "entry": "first_last_frame",
+      "requiresVerdict": "targetPackBaseline",
+      "model": "Apiflow/doubao-seedance-2-0-fast-260128",
+      "providerPayload": "apiflow_first_last_json",
+      "seconds": 5,
+      "promptVariant": "alphaPrimeYPanel08To09",
+      "imageInputs": [
+        {
+          "asset": "targetPanel08",
+          "role": "first_frame",
+          "priority": "primary"
+        },
+        {
+          "asset": "targetPanel09",
+          "role": "last_frame",
+          "priority": "primary"
+        }
+      ]
+    },
+    {
+      "id": "alpha-prime-Y-panel01-static-same-frame-v1",
+      "description": "Y path route check using the same approved target panel as both first and last frame to avoid generated keyframe drift.",
+      "entry": "first_last_frame",
+      "requiresVerdict": "targetPackBaseline",
+      "model": "doubao-seedance-1-5-pro-251215",
+      "promptVariant": "alphaPrimeYStaticSameFrame",
+      "imageInputs": [
+        {
+          "asset": "targetPanel01",
+          "role": "first_frame",
+          "priority": "primary"
+        },
+        {
+          "asset": "targetPanel01",
+          "role": "last_frame",
+          "priority": "primary"
+        }
+      ]
+    },
+    {
+      "id": "alpha-prime-X-panel01-single-route-probe-v1",
+      "description": "X single-frame probe after alpha single route returned HTTP 502.",
+      "entry": "first_frame",
+      "requiresVerdict": "targetPackBaseline",
+      "promptVariant": "alphaPrimeXSingleRouteProbe",
+      "imageInputs": [
+        {
+          "asset": "targetPanel01",
+          "role": "first_frame",
+          "priority": "primary"
+        }
+      ]
+    },
+    {
+      "id": "alpha-prime-X-panel01-single-fast-route-probe-v1",
+      "description": "X single-frame probe using the currently listed Apiflow fast Seedance 2.0 model.",
+      "entry": "first_frame",
+      "requiresVerdict": "targetPackBaseline",
+      "model": "Apiflow/doubao-seedance-2-0-fast-260128",
+      "promptVariant": "alphaPrimeXSingleFastRouteProbe",
+      "imageInputs": [
+        {
+          "asset": "targetPanel01",
+          "role": "first_frame",
+          "priority": "primary"
+        }
+      ]
+    }
+  ]
+}

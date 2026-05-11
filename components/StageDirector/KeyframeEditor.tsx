@@ -1,5 +1,5 @@
 import React from 'react';
-import { Loader2, Edit2, Upload, ArrowRight, ArrowLeft, Sparkles, Wand2 } from 'lucide-react';
+import { Loader2, Edit2, Upload, ArrowRight, ArrowLeft, Sparkles, Wand2, ClipboardCheck } from 'lucide-react';
 import { Keyframe } from '../../types';
 
 interface KeyframeEditorProps {
@@ -8,16 +8,20 @@ interface KeyframeEditorProps {
   showEndFrame?: boolean;
   canCopyPrevious: boolean;
   canCopyNext: boolean; // 是否可以复制下一镜头的首帧（需要有下一个镜头且已生成首帧）
+  canRepairWithCasting?: boolean;
   isAIOptimizing?: boolean;
   useAIEnhancement: boolean;
   onToggleAIEnhancement: () => void;
   onGenerateKeyframe: (type: 'start' | 'end') => void;
+  onOpenAudit?: (type: 'start' | 'end') => void;
+  onRepairKeyframeWithCasting?: (type: 'start' | 'end') => void;
   onUploadKeyframe: (type: 'start' | 'end') => void;
   onEditPrompt: (type: 'start' | 'end', prompt: string) => void;
   onOptimizeWithAI: (type: 'start' | 'end') => void;
   onOptimizeBothWithAI: () => void;
   onCopyPrevious: () => void;
   onCopyNext: () => void; // 复制下一镜头首帧到当前尾帧
+  onApproveKeyframeAnchor?: (type: 'start' | 'end') => void;
   onImageClick: (url: string, title: string) => void;
 }
 
@@ -27,18 +31,60 @@ const KeyframeEditor: React.FC<KeyframeEditorProps> = ({
   showEndFrame = true,
   canCopyPrevious,
   canCopyNext,
+  canRepairWithCasting = false,
   isAIOptimizing = false,
   useAIEnhancement,
   onToggleAIEnhancement,
   onGenerateKeyframe,
+  onOpenAudit,
+  onRepairKeyframeWithCasting,
   onUploadKeyframe,
   onEditPrompt,
   onOptimizeWithAI,
   onOptimizeBothWithAI,
   onCopyPrevious,
   onCopyNext,
+  onApproveKeyframeAnchor,
   onImageClick
 }) => {
+  const renderContractStatus = (keyframe?: Keyframe) => {
+    const policy = keyframe?.contractPolicy;
+    if (!policy) return null;
+
+    const isFallback = policy.fallbackPolicy === 'fallback';
+    const reviewStatus = policy.reviewStatus;
+    const label = isFallback
+      ? 'Fallback'
+      : reviewStatus === 'approved'
+        ? '已验收身份锚点'
+      : reviewStatus === 'pending-review'
+        ? '待人工验收'
+        : reviewStatus === 'experimental'
+          ? 'Experimental'
+          : null;
+    if (!label) return null;
+
+    return (
+      <div className="rounded border border-[var(--border-secondary)] bg-[var(--bg-base)] px-2 py-1">
+        <div className="flex items-center justify-between gap-2">
+          <span className={`text-[9px] font-bold uppercase tracking-wide ${
+            isFallback ? 'text-[var(--warning-text)]' : 'text-[var(--accent-text)]'
+          }`}>
+            {label}
+          </span>
+          <span className="text-[9px] text-[var(--text-tertiary)]">
+            {reviewStatus === 'approved' ? '可作为视频锚点' : reviewStatus === 'pending-review' ? '不可自动通过' : '需复核'}
+          </span>
+        </div>
+        {policy.blockedReason && (
+          <p className="mt-1 text-[9px] text-[var(--warning-text)] leading-snug">
+            复核原因：{policy.blockedReason}
+          </p>
+        )}
+      </div>
+    );
+  };
+
   const renderKeyframePanel = (
     type: 'start' | 'end',
     label: string,
@@ -136,6 +182,39 @@ const KeyframeEditor: React.FC<KeyframeEditorProps> = ({
             </>
           )}
         </div>
+
+        {!isGenerating && onOpenAudit && (
+          <button
+            type="button"
+            onClick={() => onOpenAudit(type)}
+            className="w-full py-1.5 bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-tertiary)] hover:text-[var(--text-primary)] rounded text-[10px] font-bold uppercase tracking-wider transition-colors flex items-center justify-center gap-1 border border-[var(--border-secondary)]"
+            title={`查看${label}生成前检查`}
+          >
+            <ClipboardCheck className="w-3 h-3" />
+            生成前检查
+          </button>
+        )}
+
+        {canRepairWithCasting && keyframe?.imageUrl && onRepairKeyframeWithCasting && !isGenerating && (
+          <button
+            onClick={() => onRepairKeyframeWithCasting(type)}
+            className="w-full py-1.5 bg-[var(--accent-bg)] hover:bg-[var(--accent-hover-bg)] text-[var(--accent-text)] rounded text-[10px] font-bold uppercase tracking-wider transition-colors border border-[var(--accent-border)]"
+          >
+            定妆重修（需人工复核）
+          </button>
+        )}
+
+        {type === 'start' && keyframe?.imageUrl && keyframe.contractPolicy?.reviewStatus !== 'approved' && !isGenerating && onApproveKeyframeAnchor && (
+          <button
+            type="button"
+            onClick={() => onApproveKeyframeAnchor(type)}
+            className="w-full py-1.5 bg-[var(--success-bg)] hover:border-[var(--success)] text-[var(--success-text)] rounded text-[10px] font-bold uppercase tracking-wider transition-colors border border-[var(--success-border)]"
+          >
+            通过为视频身份锚点
+          </button>
+        )}
+
+        {renderContractStatus(keyframe)}
 
         {/* Copy Previous Button for Start Frame */}
         {type === 'start' && canCopyPrevious && !keyframe?.imageUrl && (

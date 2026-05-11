@@ -1,0 +1,110 @@
+{
+  "schemaVersion": 1,
+  "acceptanceTarget": "final-forest-bridge-nine-grid-storyboard-quality-xiaoshou-continuity",
+  "notes": [
+    "Use only after target-pack-v1 is built from the user-approved final nine-grid storyboard image.",
+    "Do not use older blue-background storyboard/keyframe artifacts for this matrix.",
+    "Pass means sampled video frames preserve both Xiaoshou identity and the approved forest stream / wooden bridge storyboard composition."
+  ],
+  "defaults": {
+    "seconds": 5,
+    "size": "1280x720",
+    "mode": "array-only",
+    "model": "doubao-seedance-2-0-260128",
+    "promptVariant": "finalStoryboardQualityMicroMotion"
+  },
+  "assets": {
+    "targetStoryboard": "docs/plans/video-generation-official-pack-continuity/artifacts-video-quality-research/target-pack-v1/target-storyboard.png",
+    "targetPanel01": "docs/plans/video-generation-official-pack-continuity/artifacts-video-quality-research/target-pack-v1/target-panel-01.png",
+    "targetPanel02": "docs/plans/video-generation-official-pack-continuity/artifacts-video-quality-research/target-pack-v1/target-panel-02.png",
+    "targetPanel03": "docs/plans/video-generation-official-pack-continuity/artifacts-video-quality-research/target-pack-v1/target-panel-03.png",
+    "targetPanel05": "docs/plans/video-generation-official-pack-continuity/artifacts-video-quality-research/target-pack-v1/target-panel-05.png",
+    "officialSource": "docs/plans/video-generation-official-pack-continuity/artifacts-video-quality-research/target-pack-v1/official-source.png",
+    "officialTurnaround": "docs/plans/video-generation-official-pack-continuity/artifacts-video-quality-research/target-pack-v1/official-turnaround.png"
+  },
+  "promptVariants": {
+    "finalStoryboardQualityMicroMotion": "Use the first reference image as the strict visual source of truth for both Xiaoshou identity and the forest stream wooden bridge composition. Preserve the exact same mint-green round fluffy plush creature from the approved storyboard: large green eyes, cream face patch, pink cheeks and paws, green triangular cheek marks, white daisy hair accessory, and gold ear ring. Preserve the same mossy rocks, shallow water, old wooden bridge, forest dusk lighting, and camera composition from the reference. Do not redesign the character. No horns, no long ears, no goat, deer, dog, cat, human, or generic mascot transformation. Motion is optional and must collapse before identity or composition changes. Use only tiny safe motion: blink, subtle breathing, tiny eye movement, slight peek, or a tiny cautious lean. Keep the camera mostly locked. Avoid split-screen grid, collage, UI, text, watermark, species change, new anatomy, elongated body, different fur color, missing accessories, hard-shell texture, realistic animal redesign, or extra limbs.",
+    "finalPanelLockedCamera": "Use the first panel image as the exact opening frame and strict identity/composition lock. Generate a near-static video shot that preserves the same Xiaoshou character and the same forest stream / mossy rock / wooden bridge scene. Keep the camera locked. Only allow blink, subtle breathing, and tiny eye movement. If any motion would alter identity or background composition, remove the motion. No character redesign, no new species, no split-screen grid, no text, no watermark.",
+    "finalPanelClipIdentityLock": "Use the first reference image as the opening frame and strict source of truth. Animate only tiny 2D-to-video style motion while preserving exact silhouette, face, colors, accessories, plush material, forest bridge scene, and camera framing. The character may blink or breathe subtly but must not walk, turn, stretch, transform, or be redrawn as another creature. Preserve storyboard-quality identity and composition above all motion."
+  },
+  "runs": [
+    {
+      "id": "final-storyboard-whole-start-only-v2",
+      "description": "Use the approved final nine-grid storyboard as the only input to test whether the provider can preserve both target composition and identity.",
+      "mode": "singular-only",
+      "startFrame": "targetStoryboard",
+      "references": [],
+      "promptVariant": "finalPanelLockedCamera"
+    },
+    {
+      "id": "final-panel-01-start-only-v2",
+      "description": "Use the first approved panel as a single opening frame to avoid the provider treating a grid as collage UI.",
+      "mode": "singular-only",
+      "startFrame": "targetPanel01",
+      "references": [],
+      "promptVariant": "finalPanelLockedCamera"
+    },
+    {
+      "id": "final-panel-01-plus-pack-array-v2",
+      "description": "Use the first approved panel plus official source and turnaround references.",
+      "mode": "array-only",
+      "startFrame": "targetPanel01",
+      "references": [
+        "officialSource",
+        "officialTurnaround"
+      ],
+      "promptVariant": "finalStoryboardQualityMicroMotion"
+    },
+    {
+      "id": "final-panel-sequence-plus-pack-array-v2",
+      "description": "Use the first three approved panels plus official pack to test whether panel sequence improves scene continuity.",
+      "mode": "array-only",
+      "startFrame": "targetPanel01",
+      "references": [
+        "targetPanel02",
+        "targetPanel03",
+        "officialSource",
+        "officialTurnaround"
+      ],
+      "promptVariant": "finalStoryboardQualityMicroMotion"
+    },
+    {
+      "id": "final-panel-05-static-clip-v2",
+      "description": "Use a later approved panel as a 3-second almost-static clip. This tests whether reducing duration and motion improves target preservation.",
+      "mode": "array-only",
+      "startFrame": "targetPanel05",
+      "references": [
+        "officialSource",
+        "officialTurnaround"
+      ],
+      "seconds": 3,
+      "promptVariant": "finalPanelClipIdentityLock"
+    },
+    {
+      "id": "final-panel-01-plus-pack-seedance15-251215-v2",
+      "description": "Use the provider-listed Seedance 1.5 Pro model name from /v1/models instead of the unavailable alias tested in v1.",
+      "model": "doubao-seedance-1-5-pro-251215",
+      "mode": "array-only",
+      "startFrame": "targetPanel01",
+      "references": [
+        "officialSource",
+        "officialTurnaround"
+      ],
+      "seconds": 4,
+      "promptVariant": "finalStoryboardQualityMicroMotion"
+    },
+    {
+      "id": "final-panel-01-plus-pack-seedance20-fast-v2",
+      "description": "Use the provider-listed Seedance 2.0 fast model to compare whether a faster channel preserves identity/composition differently.",
+      "model": "doubao-seedance-2-0-fast",
+      "mode": "array-only",
+      "startFrame": "targetPanel01",
+      "references": [
+        "officialSource",
+        "officialTurnaround"
+      ],
+      "seconds": 4,
+      "promptVariant": "finalStoryboardQualityMicroMotion"
+    }
+  ]
+}

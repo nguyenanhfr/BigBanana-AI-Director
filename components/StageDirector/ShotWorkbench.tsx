@@ -16,6 +16,7 @@ import {
   ChevronDown,
   ChevronUp,
   SlidersHorizontal,
+  AlertCircle,
 } from 'lucide-react';
 import {
   Shot,
@@ -38,6 +39,7 @@ import {
   STORYBOARD_GRID_LAYOUTS,
   resolveStoryboardGridLayout,
 } from './constants';
+import { buildShotAssetBundle } from '../../services/shotAssetContractService';
 
 interface ShotWorkbenchProps {
   shot: Shot;
@@ -64,15 +66,19 @@ interface ShotWorkbenchProps {
   onAddProp?: (propId: string) => void;
   onRemoveProp?: (propId: string) => void;
   onGenerateKeyframe: (type: 'start' | 'end') => void;
+  onOpenKeyframeAudit?: (type: 'start' | 'end') => void;
+  onRepairKeyframeWithCasting: (type: 'start' | 'end') => void;
   onUploadKeyframe: (type: 'start' | 'end') => void;
   onEditKeyframePrompt: (type: 'start' | 'end', prompt: string) => void;
   onOptimizeKeyframeWithAI: (type: 'start' | 'end') => void;
   onOptimizeBothKeyframes: () => void;
   onCopyPreviousEndFrame: () => void;
   onCopyNextStartFrame: () => void;
+  onApproveKeyframeAnchor?: (type: 'start' | 'end') => void;
   useAIEnhancement: boolean;
   onToggleAIEnhancement: () => void;
   onGenerateVideo: (aspectRatio: AspectRatio, duration: VideoDuration, modelId: string) => void;
+  onOpenVideoAudit?: (aspectRatio: AspectRatio, duration: VideoDuration, modelId: string) => void;
   onGenerateDubbing: (mode: DubbingMode, text: string, modelId?: string) => void;
   onClearDubbing: () => void;
   onEditVideoPrompt: () => void;
@@ -113,15 +119,19 @@ const ShotWorkbench: React.FC<ShotWorkbenchProps> = ({
   onAddProp,
   onRemoveProp,
   onGenerateKeyframe,
+  onOpenKeyframeAudit,
+  onRepairKeyframeWithCasting,
   onUploadKeyframe,
   onEditKeyframePrompt,
   onOptimizeKeyframeWithAI,
   onOptimizeBothKeyframes,
   onCopyPreviousEndFrame,
   onCopyNextStartFrame,
+  onApproveKeyframeAnchor,
   useAIEnhancement,
   onToggleAIEnhancement,
   onGenerateVideo,
+  onOpenVideoAudit,
   onGenerateDubbing,
   onClearDubbing,
   onEditVideoPrompt,
@@ -139,9 +149,24 @@ const ShotWorkbench: React.FC<ShotWorkbenchProps> = ({
   const availableCharacters = scriptData?.characters.filter((c) => !shot.characters.includes(c.id)) || [];
   const activeProps = (scriptData?.props || []).filter((p) => (shot.props || []).includes(p.id));
   const availablePropsForShot = (scriptData?.props || []).filter((p) => !(shot.props || []).includes(p.id));
-
+  const shotAssetBundle = useMemo(
+    () => buildShotAssetBundle(shot, scriptData, 5),
+    [shot, scriptData]
+  );
   const startKf = shot.keyframes?.find((k) => k.type === 'start');
   const endKf = shot.keyframes?.find((k) => k.type === 'end');
+  const missingBoundPropIds = (shot.props || []).filter(
+    (propId) => !activeProps.some((prop) => String(prop.id) === String(propId))
+  );
+  const workflowBlockingReasons = [
+    !scene ? '缺少场景绑定' : '',
+    activeCharacters.length === 0 ? '缺少角色绑定' : '',
+    missingBoundPropIds.length > 0 ? `缺少道具资产：${missingBoundPropIds.join(', ')}` : '',
+  ].filter(Boolean);
+  const hasOfficialCharacterLock = shotAssetBundle.hasOfficialCharacterLock || activeCharacters.some(
+    (character) => character.casting?.status === 'locked' && !!String(character.casting?.canonicalImage || '').trim()
+  );
+
   const quality = shot.qualityAssessment;
   const [localVideoModelId, setLocalVideoModelId] = useState(currentVideoModelId);
   const [expandedCheckKey, setExpandedCheckKey] = useState<string | null>(null);
@@ -163,7 +188,7 @@ const ShotWorkbench: React.FC<ShotWorkbenchProps> = ({
     setLocalVideoModelId(currentVideoModelId);
   }, [currentVideoModelId]);
 
-  const modelRouting = resolveVideoModelRouting(localVideoModelId || currentVideoModelId || 'sora-2');
+  const modelRouting = resolveVideoModelRouting(localVideoModelId || currentVideoModelId || 'xima-doubao-seedance-2-0-260128');
   const recommendedInputMode: 'keyframes' | 'storyboard-grid' =
     modelRouting.family === 'sora' || modelRouting.family === 'doubao-task'
       ? 'storyboard-grid'
@@ -188,7 +213,7 @@ const ShotWorkbench: React.FC<ShotWorkbenchProps> = ({
       return 6;
     }
 
-    const modelId = localVideoModelId || currentVideoModelId || shot.videoModel || 'sora-2';
+    const modelId = localVideoModelId || currentVideoModelId || shot.videoModel || 'xima-doubao-seedance-2-0-260128';
     const model = getModelById(modelId) as any;
     const modelDefaultDuration = Number(model?.params?.defaultDuration);
     if (Number.isFinite(modelDefaultDuration) && modelDefaultDuration === 8) {
@@ -217,12 +242,30 @@ const ShotWorkbench: React.FC<ShotWorkbenchProps> = ({
   const showEndFrame = modelRouting.supportsEndFrame;
   const hasStartFrame = !!startKf?.imageUrl;
   const hasEndFrame = !!endKf?.imageUrl;
+  const hasApprovedStoryboardGridAnchor =
+    effectiveVideoInputMode === 'storyboard-grid' &&
+    !!nineGrid?.imageUrl &&
+    nineGrid.contractPolicy?.reviewStatus === 'approved';
   const keyframeReady = effectiveVideoInputMode === 'storyboard-grid'
-    ? hasStartFrame
+    ? hasApprovedStoryboardGridAnchor
     : hasStartFrame && (!showEndFrame || hasEndFrame);
-  const hasActionSummary = (shot.actionSummary || '').trim().length > 0;
   const hasVideo = !!shot.interval?.videoUrl;
   const isVideoGenerating = shot.interval?.status === 'generating';
+  const visualAnchorTaskLabel = effectiveVideoInputMode === 'storyboard-grid'
+    ? nineGrid?.status === 'completed'
+      ? '验收网格分镜'
+      : '生成网格分镜'
+    : '生成关键帧';
+  const mostImportantTask = workflowBlockingReasons[0] || (
+    !keyframeReady
+      ? visualAnchorTaskLabel
+      : !hasVideo
+        ? '生成视频'
+        : '人工复核产物'
+  );
+  const nextTaskAction = workflowBlockingReasons.length > 0
+    ? '先补齐上述资产，再进入官方生成或验收。'
+    : '继续当前阶段生成；九宫分镜或关键帧会作为视觉锚点，生成结果仍需人工复核后才能标记通过。';
 
   useEffect(() => {
     if (lastAutoExpandedShotRef.current === shot.id) {
@@ -230,10 +273,6 @@ const ShotWorkbench: React.FC<ShotWorkbenchProps> = ({
     }
     lastAutoExpandedShotRef.current = shot.id;
 
-    if (!hasActionSummary) {
-      openSection('narrative');
-      return;
-    }
     if (!keyframeReady) {
       openSection('keyframe');
       return;
@@ -243,7 +282,7 @@ const ShotWorkbench: React.FC<ShotWorkbenchProps> = ({
       return;
     }
     openSection('quality');
-  }, [shot.id, hasActionSummary, keyframeReady, hasVideo]);
+  }, [shot.id, keyframeReady, hasVideo]);
 
   useEffect(() => {
     setExpandedCheckKey(null);
@@ -267,17 +306,23 @@ const ShotWorkbench: React.FC<ShotWorkbenchProps> = ({
   const checkLabelMap: Record<string, string> = {
     'prompt-readiness': '提示词完整度',
     'asset-coverage': '资产覆盖度',
-    'keyframe-execution': '关键帧就绪度',
+    'keyframe-execution': effectiveVideoInputMode === 'storyboard-grid' ? '九宫锚点就绪度' : '关键帧就绪度',
     'video-execution': '视频执行状态',
-    'continuity-risk': '连贯性风险',
+    'continuity-risk': effectiveVideoInputMode === 'storyboard-grid' ? '九宫连贯性' : '连贯性风险',
   };
 
   const adviceMap: Record<string, string> = {
-    'prompt-readiness': '建议先补全首帧/尾帧/视频提示词，避免执行歧义。',
+    'prompt-readiness': effectiveVideoInputMode === 'storyboard-grid'
+      ? '建议补全九宫分镜描述和视频提示词，避免连续动作执行歧义。'
+      : '建议先补全首帧/尾帧/视频提示词，避免执行歧义。',
     'asset-coverage': '建议补角色/场景/道具参考图，提高风格一致性。',
-    'keyframe-execution': '建议先完成关键帧出图，再进入视频生成。',
+    'keyframe-execution': effectiveVideoInputMode === 'storyboard-grid'
+      ? '建议先生成九宫分镜并通过视频身份锚点验收。'
+      : '建议先完成关键帧出图，再进入视频生成。',
     'video-execution': '建议优先完成视频生成并确认可播放结果。',
-    'continuity-risk': '建议补齐首尾锚点，确保跨镜头连贯。',
+    'continuity-risk': effectiveVideoInputMode === 'storyboard-grid'
+      ? '建议确认九宫参考已启用，确保连续动作和身份锚点一致。'
+      : '建议补齐首尾锚点，确保跨镜头连贯。',
   };
 
   const getCheckLabel = (checkKey: string, fallback: string) => checkLabelMap[checkKey] || fallback;
@@ -299,11 +344,10 @@ const ShotWorkbench: React.FC<ShotWorkbenchProps> = ({
   const steps = useMemo(
     () => [
       { key: 'context' as const, label: '1 资产绑定', done: !!scene && activeCharacters.length > 0 },
-      { key: 'narrative' as const, label: '2 动作台词', done: hasActionSummary },
-      { key: 'keyframe' as const, label: effectiveVideoInputMode === 'storyboard-grid' ? '3 网格分镜' : '3 关键帧', done: keyframeReady },
-      { key: 'video' as const, label: '4 视频生成', done: hasVideo },
+      { key: 'keyframe' as const, label: effectiveVideoInputMode === 'storyboard-grid' ? '2 网格分镜' : '2 关键帧', done: keyframeReady },
+      { key: 'video' as const, label: '3 视频生成', done: hasVideo },
     ],
-    [scene, activeCharacters.length, keyframeReady, hasActionSummary, hasVideo, effectiveVideoInputMode]
+    [scene, activeCharacters.length, keyframeReady, hasVideo, effectiveVideoInputMode]
   );
   const completedSteps = steps.filter((item) => item.done).length;
   const recommendationText =
@@ -325,20 +369,11 @@ const ShotWorkbench: React.FC<ShotWorkbenchProps> = ({
   };
 
   const primaryAction = useMemo(() => {
-    if (!hasActionSummary) {
+    if (effectiveVideoInputMode === 'storyboard-grid' && !hasApprovedStoryboardGridAnchor) {
       return {
-        label: '下一步：完善动作与台词',
-        hint: '关键帧与网格分镜依赖动作描述，建议先补齐叙事内容。',
-        disabled: false,
-        onClick: () => openSection('narrative'),
-      };
-    }
-
-    if (effectiveVideoInputMode === 'storyboard-grid' && !hasStartFrame) {
-      return {
-        label: '下一步：生成网格分镜',
+        label: nineGrid?.status === 'completed' ? '下一步：验收网格分镜' : '下一步：生成网格分镜',
         hint: isAdvancedMode
-          ? `先生成${selectedGridLayout.label}并选定首帧，再进入视频生成。`
+          ? `先生成${selectedGridLayout.label}并通过角色一致性与身份锚点验收，再进入视频生成。`
           : '网格分镜属于高级功能，请先切换到“高级”。',
         disabled: isGridGenerating,
         onClick: () => {
@@ -352,7 +387,7 @@ const ShotWorkbench: React.FC<ShotWorkbenchProps> = ({
       };
     }
 
-    if (!hasStartFrame) {
+    if (effectiveVideoInputMode === 'keyframes' && !hasStartFrame) {
       return {
         label: '下一步：生成首帧',
         hint: '先生成首帧，建立镜头视觉锚点。',
@@ -379,7 +414,7 @@ const ShotWorkbench: React.FC<ShotWorkbenchProps> = ({
     if (!hasVideo) {
       return {
         label: isVideoGenerating ? '视频生成中...' : '下一步：进入视频生成',
-        hint: isVideoGenerating ? '当前镜头正在出片，请稍候。' : '在步骤 4 选择模型和参数后生成视频。',
+        hint: isVideoGenerating ? '当前镜头正在出片，请稍候。' : '在步骤 3 选择模型和参数后生成视频。',
         disabled: isVideoGenerating,
         onClick: () => openSection('video'),
       };
@@ -395,7 +430,6 @@ const ShotWorkbench: React.FC<ShotWorkbenchProps> = ({
       },
     };
   }, [
-    hasActionSummary,
     effectiveVideoInputMode,
     hasStartFrame,
     isAdvancedMode,
@@ -582,6 +616,18 @@ const ShotWorkbench: React.FC<ShotWorkbenchProps> = ({
               {completedSteps}/{steps.length} 完成
             </span>
           </div>
+          <div className="rounded-md border border-[var(--warning-border)] bg-[var(--warning-bg)] px-3 py-2 space-y-1">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="w-3.5 h-3.5 text-[var(--warning-text)]" />
+              <p className="text-[10px] font-bold text-[var(--warning-text)]">当前最重要任务：{mostImportantTask}</p>
+            </div>
+            {workflowBlockingReasons.length > 0 && (
+              <p className="text-[10px] text-[var(--warning-text)]">
+                阻塞原因：{workflowBlockingReasons.join('；')}
+              </p>
+            )}
+            <p className="text-[10px] text-[var(--text-secondary)]">下一步：{nextTaskAction}</p>
+          </div>
           <div className="grid grid-cols-2 gap-2">
             {steps.map((step) => (
               <button
@@ -743,16 +789,20 @@ const ShotWorkbench: React.FC<ShotWorkbenchProps> = ({
                   showEndFrame={showEndFrame}
                   canCopyPrevious={shotIndex > 0}
                   canCopyNext={shotIndex < totalShots - 1 && nextShotHasStartFrame}
+                  canRepairWithCasting={hasOfficialCharacterLock}
                   isAIOptimizing={isAIOptimizing}
                   useAIEnhancement={useAIEnhancement}
                   onToggleAIEnhancement={onToggleAIEnhancement}
                   onGenerateKeyframe={onGenerateKeyframe}
+                  onOpenAudit={onOpenKeyframeAudit}
+                  onRepairKeyframeWithCasting={onRepairKeyframeWithCasting}
                   onUploadKeyframe={onUploadKeyframe}
                   onEditPrompt={onEditKeyframePrompt}
                   onOptimizeWithAI={onOptimizeKeyframeWithAI}
                   onOptimizeBothWithAI={onOptimizeBothKeyframes}
                   onCopyPrevious={onCopyPreviousEndFrame}
                   onCopyNext={onCopyNextStartFrame}
+                  onApproveKeyframeAnchor={onApproveKeyframeAnchor}
                   onImageClick={onImageClick}
                 />
               ) : (
@@ -856,8 +906,10 @@ const ShotWorkbench: React.FC<ShotWorkbenchProps> = ({
                 shot={shot}
                 hasStartFrame={hasStartFrame}
                 hasEndFrame={hasEndFrame}
+                canRepairWithCasting={hasOfficialCharacterLock}
                 onGenerate={onGenerateVideo}
                 onEditPrompt={onEditVideoPrompt}
+                onOpenAudit={onOpenVideoAudit}
                 onModelChange={(modelId) => {
                   setLocalVideoModelId(modelId);
                   onVideoModelChange(modelId);

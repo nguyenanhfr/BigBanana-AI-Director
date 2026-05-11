@@ -1,0 +1,33 @@
+{
+  "status": "failed",
+  "startedAt": "2026-04-25T02:43:17.725Z",
+  "projectJson": "/Users/zzh/Downloads/bigbanana_project_sproj_mo83wrav_htlt_2026-04-22T03-23-09-277Z.json",
+  "characterImage": "/Users/zzh/Desktop/xiaoshou.png",
+  "characterImageDimensions": {
+    "width": 6431,
+    "height": 1180
+  },
+  "cleanStrategy": "Keep script text and base shot descriptions only; clear old visual assets and generated progress; inject xiaoshou.png as official casting canonical image.",
+  "activeModels": {
+    "chat": "gpt-5.4",
+    "image": "gemini-3-pro-image-preview"
+  },
+  "panelCount": 4,
+  "shots": [
+    {
+      "id": "shot-1",
+      "sceneId": "scene_01",
+      "actionSummary": "大全景开场，镜头沿溪流低位对角跟踪小兽冲入浅溪，水花四溅后脚下一滑，狼狈扑腾又立刻叉腰逞强；随后镜头缓慢推近并微微上摇，带出前方横跨溪面的旧木桥与桥头沉默巨树，小兽的表情从嘴硬自嘲渐渐收住，最终抬脚朝桥走去。",
+      "cameraMovement": "Diagonal Tracking Shot + Dolly Shot + Tilt Up Shot",
+      "referenceCount": 1,
+      "hasOfficialCharacterLock": true,
+      "status": "running"
+    }
+  ],
+  "failedAt": "2026-04-25T02:44:30.751Z",
+  "error": {
+    "name": "Error",
+    "message": "四宫格图片生成失败: 图片生成失败：服务器繁忙，请稍后重试。（接口信息：No available channel for model gemini-3-pro-image-preview under group default (distributor) (request id: 20260425024430755950279b63377ecXKRUZv2k)）",
+    "classification": "Generation failure"
+  }
+}

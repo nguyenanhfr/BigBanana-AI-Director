@@ -79,16 +79,16 @@ export const NINE_GRID_SPLIT_PROMPT = {
 };
 
 export const NINE_GRID_IMAGE_PROMPT_TEMPLATE = {
-  prefix: `Create ONE cinematic storyboard contact sheet.
+  prefix: `Create ONE cinematic unlabeled storyboard grid image.
 Fixed layout: exactly {layoutInstruction} ({panelCount} equal panels, thin white separators).
-Panel order: {layoutExample}
+Instruction order: left-to-right, top-to-bottom. {layoutExample}
 {layoutSpecificConstraint}
 The grid geometry is non-negotiable. Every panel must have identical size; no panel may span multiple cells.
 All panels depict the SAME scene; vary camera angle and shot size only.
 Style: {visualStyle}
-Panels (left-to-right, top-to-bottom):`,
+Unlabeled cell instructions (left-to-right, top-to-bottom; these labels are instruction-only and must not appear in the image):`,
 
-  panelTemplate: `Panel {index} ({position}): [{shotSize} / {cameraAngle}] - {description}`,
+  panelTemplate: `Unlabeled {position} cell: [{shotSize} / {cameraAngle}] - {description}`,
 
   suffix: `Constraints:
 - Output one single storyboard grid image only
@@ -100,6 +100,6 @@ Panels (left-to-right, top-to-bottom):`,
 - Do NOT add extra rows, extra columns, blank panels, missing panels, or alternative layouts
 - {layoutSpecificConstraint}
 - ABSOLUTE NO-TEXT RULE: include zero readable text in every panel
-- Forbidden text elements: letters, words, numbers, subtitles, captions, logos, watermarks, signage, UI labels, speech bubbles
+- Forbidden text elements: letters, words, numbers, panel labels, corner codes, titles, headers, subtitles, captions, logos, watermarks, signage, UI labels, speech bubbles
 - If signs/screens/documents appear, render text areas as blank or illegible marks with no recognizable characters`
 };
